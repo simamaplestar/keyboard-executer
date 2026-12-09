@@ -1,6 +1,6 @@
 [project]
 name = "keyboard-executor"
-version = "1.0.3"
+version = "1.1.0"
 description = "跨平台鍵盤滑鼠自動化工具（模擬/錄製/回放 + OCR 畫面判斷）"
 requires-python = ">=3.11"
 dependencies = [
