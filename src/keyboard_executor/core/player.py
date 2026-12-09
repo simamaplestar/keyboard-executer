@@ -14,7 +14,7 @@ import threading
 import time
 from dataclasses import dataclass
 
-from keyboard_executor.core.geometry import Point, Rect, to_absolute
+from keyboard_executor.core.geometry import Point, to_absolute
 from keyboard_executor.core.models import (
     Action,
     ActionType,
@@ -22,7 +22,7 @@ from keyboard_executor.core.models import (
     ScriptValidationError,
     action_label,
 )
-from keyboard_executor.core.vision import find_text, match_template
+from keyboard_executor.core.vision import capture_window_region, find_text, match_template
 from keyboard_executor.core.sequence_pause import SequencePause, SequencePauseError
 from keyboard_executor.platforms.base import MouseButton, OcrRecognitionError, WindowInfo
 from keyboard_executor.platforms.factory import Platform
@@ -174,10 +174,22 @@ class Player:
         self._validate_branch_decisions()
         return paused
 
+    def _is_background(self) -> bool:
+        return bool(getattr(self._platform, "background_mode", False))
+
+    def _check_not_minimized(self, win: WindowInfo) -> None:
+        if self._is_background() and self._platform.window_manager.is_minimized(win):
+            raise _PlayerAbort(
+                "目標視窗已最小化，背景模式無法執行，請還原視窗（可置於其他視窗後方）"
+            )
+
     def _pause_window_state(self, win):
         fresh = self._platform.window_manager.refresh(win)
         self._check_stop()
-        if fresh is None or not fresh.is_active:
+        if self._is_background():
+            if fresh is None or self._platform.window_manager.is_minimized(fresh):
+                raise SequencePauseError('接續腳本前目標視窗失效或已最小化，已停止')
+        elif fresh is None or not fresh.is_active:
             raise SequencePauseError('接續腳本前目標視窗失效或已失焦，已停止')
         return fresh.x, fresh.y, fresh.width, fresh.height
 
@@ -188,6 +200,8 @@ class Player:
         self._check_stop()
         if fresh is None:
             raise SequencePauseError('接續腳本前目標視窗已關閉，已停止')
+        if self._is_background() and self._platform.window_manager.is_minimized(fresh):
+            raise SequencePauseError('接續腳本前目標視窗已最小化，已停止')
         return fresh.x, fresh.y, fresh.width, fresh.height
 
     def _action_time(self):
@@ -267,7 +281,9 @@ class Player:
                 win = windows[0]
                 self._sequence_checkpoint()
                 self._commit_effect()
-                if not wm.activate(win):
+                if self._is_background():
+                    self._check_not_minimized(win)
+                elif not wm.activate(win):
                     raise _PlayerAbort(f"無法將視窗切到前景: {win.title}")
                 self._platform.input_backend.set_target_window(win)
                 return win
@@ -324,6 +340,7 @@ class Player:
         fresh = self._platform.window_manager.refresh(win)
         if fresh is None:
             raise _PlayerAbort("目標視窗已關閉")
+        self._check_not_minimized(fresh)
         point = to_absolute(Point(fresh.x, fresh.y), Point(rel_x, rel_y))
         return point.x, point.y
 
@@ -331,6 +348,7 @@ class Player:
         """鍵盤動作前的輕量存活檢查：視窗關閉即安全中止，不對焦點視窗誤送輸入。"""
         if not self._platform.window_manager.is_alive(win):
             raise _PlayerAbort("目標視窗已關閉")
+        self._check_not_minimized(win)
 
     def _require_capture(self):
         cap = self._platform.screen_capture
@@ -338,21 +356,19 @@ class Player:
             raise _PlayerAbort("此動作需要螢幕擷取能力，但平台未提供")
         return cap
 
-    def _region_rect(self, win: WindowInfo, region):
-        """region（視窗相對，點；None=整個視窗）→ 螢幕絕對實體像素 Rect，並回傳
-        (Rect, rx, ry, scale) 供命中中心換算。"""
+    def _prepare_region(self, win: WindowInfo, region):
+        """查詢視窗並確認可擷取狀態，回傳 (cap, fresh, rx, ry, scale)。"""
         fresh = self._platform.window_manager.refresh(win)
         if fresh is None:
             raise _PlayerAbort("目標視窗已關閉")
+        self._check_not_minimized(fresh)
         cap = self._require_capture()
         scale = cap.scale_factor()
         if region is None:
-            rx, ry, rw, rh = 0, 0, fresh.width, fresh.height
+            rx, ry = 0, 0
         else:
-            rx, ry, rw, rh = region
-        rect = Rect(round((fresh.x + rx) * scale), round((fresh.y + ry) * scale),
-                    round(rw * scale), round(rh * scale))
-        return rect, rx, ry, scale, fresh
+            rx, ry = region[0], region[1]
+        return cap, fresh, rx, ry, scale
 
     def _center_to_screen(self, fresh, rx, ry, scale, cx, cy) -> tuple[int, int]:
         """命中中心（region 相對，實體像素）→ 螢幕絕對點。"""
@@ -378,12 +394,11 @@ class Player:
         return self._sequence_match(lambda: self._read_text_hit(win, region, pattern, mode))
 
     def _read_text_hit(self, win, region, pattern, mode):
-        rect, rx, ry, scale, fresh = self._region_rect(win, region)
-        cap = self._require_capture()
+        cap, fresh, rx, ry, scale = self._prepare_region(win, region)
         ocr = self._platform.ocr_engine
         if ocr is None:
             raise _PlayerAbort("此動作需要 OCR 能力，但平台未提供")
-        image = cap.capture(rect)
+        image = capture_window_region(cap, fresh, region)
         try:
             boxes = ocr.recognize(image)
         except OcrRecognitionError as exc:
@@ -404,9 +419,8 @@ class Player:
             lambda: self._read_image_hit(win, region, template_name, threshold, mirror, log))
 
     def _read_image_hit(self, win, region, template_name, threshold, mirror=False, log=False):
-        rect, rx, ry, scale, fresh = self._region_rect(win, region)
-        cap = self._require_capture()
-        image = cap.capture(rect)
+        cap, fresh, rx, ry, scale = self._prepare_region(win, region)
+        image = capture_window_region(cap, fresh, region)
         template = self._load_template(template_name)
         m = match_template(image, template, threshold=threshold, mirror=mirror)
         if log:
@@ -682,11 +696,15 @@ class Player:
                 sub = self._storage.load(p["script_name"])
             except ScriptValidationError as e:
                 raise _PlayerAbort(str(e)) from e
+            if sub.settings.background_mode != self._is_background():
+                logger.warning("子腳本「%s」的執行模式與主腳本不同，將沿用主腳本設定", sub.name)
             self._execute_script(sub, self._current_depth + 1)
             fresh = self._platform.window_manager.refresh(win)
             if fresh is None:
                 raise _PlayerAbort("目標視窗已關閉")
-            if not self._platform.window_manager.activate(fresh):
+            if self._is_background():
+                self._check_not_minimized(fresh)
+            elif not self._platform.window_manager.activate(fresh):
                 raise _PlayerAbort(f"無法將視窗切回前景: {fresh.title}")
             self._platform.input_backend.set_target_window(fresh)
         elif atype in (ActionType.WAIT_TEXT, ActionType.WAIT_IMAGE):
@@ -736,8 +754,8 @@ class Player:
             def gate():
                 # 只有偵測範圍（同一層）出現目標怪物才沿路按鍵；擷取失敗視為沒看到。
                 try:
-                    rect, *_ = self._region_rect(win, p["path_region"])
-                    image = self._require_capture().capture(rect)
+                    cap, fresh, *_ = self._prepare_region(win, p["path_region"])
+                    image = capture_window_region(cap, fresh, p["path_region"])
                 except _PlayerAbort:
                     raise
                 except Exception as e:
@@ -800,8 +818,8 @@ class Player:
 
         def read():
             try:
-                rect, rx, ry, scale, _ = self._region_rect(win, region)
-                image = self._require_capture().capture(rect)
+                cap, fresh, rx, ry, scale = self._prepare_region(win, region)
+                image = capture_window_region(cap, fresh, region)
             except _PlayerAbort:
                 raise
             except Exception as e:

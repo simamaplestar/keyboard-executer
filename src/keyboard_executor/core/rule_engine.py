@@ -12,10 +12,15 @@ import logging
 import threading
 import time
 
-from keyboard_executor.core.geometry import Rect
 from keyboard_executor.core.models import Rule, RuleTrigger
 from keyboard_executor.core.player import Player
-from keyboard_executor.core.vision import count_color_pixels, encode_png, find_text, match_template
+from keyboard_executor.core.vision import (
+    capture_window_region,
+    count_color_pixels,
+    encode_png,
+    find_text,
+    match_template,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +31,8 @@ class RuleEngine:
     def __init__(self, platform, storage, notifier=None, templates=None,
                  player_factory=Player, stop_event=None, sleep=None,
                  clock=time.monotonic, on_fire=None, on_error=None,
-                 on_stop_all=None, on_fire_done=None):
+                 on_stop_all=None, on_fire_done=None,
+                 platform_factory=None, background_capture=None):
         self._platform = platform
         self._storage = storage
         self._notifier = notifier
@@ -39,6 +45,8 @@ class RuleEngine:
         self._on_error = on_error
         self._on_stop_all = on_stop_all   # 停監看之外，另停其他自動化（執行中的腳本）
         self._on_fire_done = on_fire_done  # 觸發的動作全部做完（AI 示範試跑據此等待）
+        self._platform_factory = platform_factory
+        self._background_capture = background_capture
         self._fail_streak: dict[str, int] = {}
         self._next_due: dict[str, float] = {}
         self._last_fired: dict[str, float] = {}
@@ -121,6 +129,18 @@ class RuleEngine:
             except Exception:
                 pass  # notifier 失敗不可拖垮監看
 
+    def _capture_for_rule(self, rule: Rule):
+        if not rule.background_capture:
+            return self._platform.screen_capture
+        if self._background_capture is None:
+            if self._platform_factory is None:
+                raise RuntimeError("此執行環境未提供背景視窗截圖能力")
+            cap = self._platform_factory(background_mode=True).screen_capture
+            if cap is None:
+                raise RuntimeError("此執行環境未提供背景視窗截圖能力")
+            self._background_capture = cap
+        return self._background_capture
+
     def _matches(self, rule: Rule):
         wm = self._platform.window_manager
         windows = wm.find_windows(title_pattern=rule.target_window.title_pattern,
@@ -130,15 +150,16 @@ class RuleEngine:
                                 rule.target_window.title_pattern, rule.target_window.app_name)
             return False, None
         win = windows[0]
-        cap = self._platform.screen_capture
-        scale = cap.scale_factor()
-        if rule.region is None:
-            rx, ry, rw, rh = 0, 0, win.width, win.height
-        else:
-            rx, ry, rw, rh = rule.region
-        rect = Rect(round((win.x + rx) * scale), round((win.y + ry) * scale),
-                    round(rw * scale), round(rh * scale))
-        image = cap.capture(rect)
+        cap = self._capture_for_rule(rule)
+        if (
+            rule.background_capture
+            and callable(getattr(wm, "is_minimized", None))
+            and wm.is_minimized(win)
+        ):
+            raise RuntimeError(
+                "目標視窗已最小化，背景模式無法擷取畫面，請還原視窗（可置於其他視窗後方）"
+            )
+        image = capture_window_region(cap, win, rule.region)
         if rule.condition.type == "text":
             boxes = self._platform.ocr_engine.recognize(image)
             present = find_text(boxes, rule.condition.pattern,
@@ -153,11 +174,12 @@ class RuleEngine:
         template = self._templates(rule.condition.template)
         result = match_template(image, template, threshold=rule.condition.threshold)
         present = result.found
+        region_box = (0, 0, win.width, win.height) if rule.region is None else tuple(rule.region)
         self._report_status(
             rule, "image_present" if present else "image_absent",
             "模板 %r %s, 相似度 %.3f / 門檻 %.3f, 區域=%s, 視窗=%sx%s",
             rule.condition.template, "命中" if present else "未命中",
-            result.confidence, rule.condition.threshold, (rx, ry, rw, rh), win.width, win.height)
+            result.confidence, rule.condition.threshold, region_box, win.width, win.height)
         return present != rule.condition.absent, image
 
     def _fire(self, rule: Rule, image) -> None:
@@ -182,9 +204,20 @@ class RuleEngine:
 
     def _fire_one(self, rule: Rule, trig: RuleTrigger, image) -> None:
         if trig.type == "run_script":
-            player = self._player_factory(self._platform, storage=self._storage,
+            script = self._storage.load(trig.script_name)
+            if self._platform_factory is not None:
+                s = script.settings
+                target_platform = self._platform_factory(
+                    game_input_mode=s.game_input_mode,
+                    window_message_mode=s.window_message_mode,
+                    scan_pulse_mode=s.scan_pulse_mode,
+                    background_mode=s.background_mode,
+                )
+            else:
+                target_platform = self._platform
+            player = self._player_factory(target_platform, storage=self._storage,
                                           templates=self._templates)
-            result = player.play(self._storage.load(trig.script_name))
+            result = player.play(script)
             if not result.ok:
                 # PlayResult 不可靜默丟棄（spec §10）：記錄規則、腳本與錯誤，
                 # 同時經 on_error 進 GUI 日誌（M4 修正批次既定行為，logging 為 additive）。
