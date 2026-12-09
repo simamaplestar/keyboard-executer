@@ -69,7 +69,7 @@ python -m keyboard_executor.gui
 
 | 平台 | 需求與使用方式 |
 | --- | --- |
-| Windows | 可從原始碼或 EXE 執行；提供四種鍵盤輸入模式，打包版支援自動更新。 |
+| Windows | 可從原始碼或 EXE 執行；提供五種鍵盤輸入模式（含標準 API 背景模式），打包版支援自動更新。 |
 | macOS | Apple Silicon（M 系列）、macOS 14 以上、原生 arm64 Python；提供標準輸入模式，可自行打包為 `.app`。 |
 
 Mac 版已有相容處理與打包流程，原生 Mac 的錄製、回放、權限及 OCR 仍需依 [Mac 驗收表](docs/macos-manual-checklist.md) 實機確認。目前不支援 Intel Mac、Rosetta 或 Linux。
@@ -90,7 +90,7 @@ F9／F10 若被系統功能占用，可搭配 **Fn**，或將 F1、F2 等按鍵�
 
 ### Windows 腳本移到 Mac
 
-Windows 專用鍵盤模式會改用 Mac 標準輸入，儲存後清除原模式。`insert`、`numlock` 等不支援的系統鍵會明確報錯，需要調整腳本。Windows 四種模式的差異見[鍵盤輸入模式](docs/usage-guide.md#windows-鍵盤輸入模式)。
+Windows 專用鍵盤模式會改用 Mac 標準輸入，儲存後清除原模式。`insert`、`numlock` 等不支援的系統鍵會明確報錯，需要調整腳本。Windows 五種模式的差異見[鍵盤輸入模式](docs/usage-guide.md#windows-鍵盤輸入模式)。
 
 ## AI 功能
 
@@ -151,4 +151,4 @@ python -m pytest -q
 | [架構與套件](docs/usage-guide.md#開發參考) | 專案目錄分工與主要依賴。 |
 | [設計與實作紀錄](docs/superpowers/) | 各功能的設計、計畫與審查紀錄。 |
 
-工具使用作業系統標準輸入介面，能否接收模擬輸入仍取決於目標程式。反偵測、反外掛繞過、背景視窗輸入、遠端控制與雲端同步不在功能範圍內。
+工具使用作業系統標準輸入與視窗擷取介面，一般與背景模式能否正常運作仍取決於目標程式在前景或失焦時是否接受標準 Win32 訊息與畫面渲染。反偵測、反外掛繞過、最小化視窗背景擷取與執行、macOS 背景模式、遠端控制與雲端同步不在功能範圍內。

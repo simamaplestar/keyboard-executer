@@ -13,9 +13,11 @@ APP_MANUAL = """\
 - 監看規則（Rule）：獨立輪詢畫面（OCR 文字/圖像模板/顏色），命中即觸發執行腳本、
   全部停止或 Discord 通知。監看與腳本執行彼此獨立。
 - 每個腳本可設啟動快捷鍵（設定於腳本編輯器）；緊急停止熱鍵可在設定頁改。
-- Windows 腳本可選一般、遊戲、前景訊息相容、掃描碼脈衝四種鍵盤輸入模式；
-  前景訊息模式送 WM_KEYDOWN/WM_KEYUP，脈衝模式會反覆送掃描碼按下/放開，
-  可用來測試四方向鍵相容性。
+- Windows 腳本可選一般、遊戲、前景訊息相容、掃描碼脈衝、背景模式（background_mode）五種鍵盤輸入模式；
+  前景訊息模式只在前景送 WM_KEYDOWN/WM_KEYUP，脈衝模式會反覆送掃描碼按下/放開（用來測試方向鍵相容性）；
+  背景模式僅限 Windows，使用 PostMessageW 與 PrintWindow 在不搶焦點的情況下執行輸入與畫面辨識
+  （目標視窗可被其他視窗蓋住，但不可最小化，且需目標程式在失焦時接受標準 Win32 訊息與背景擷取；
+  執行時會自動停用滑鼠左上角緊急停止，F10 仍有效；macOS 不支援背景模式）。
 - 主視窗左側是腳本清單、右側是規則清單；腳本編輯器可視覺化編輯動作與迴圈。
 - AI 示範錄製：AI 助手面板的「示範錄製」按鈕。使用者框選小地圖、手動示範一圈練功，
   AI 依按鍵時間軸與截圖產生練功腳本和回起點腳本，並自動試跑、比對、修正（輪數可在設定頁調整）。
@@ -115,11 +117,15 @@ loop（count -1 或 N）裡，下面序號是 loop.actions 內的序號：
 重複按同一個鍵請用 loop（count + [key_press, delay]），不要複製一長串 key_press。
 
 ### 腳本設定 settings（可省略）
-{"repeat": -1 無限或 >=1, "hotkey": 啟動熱鍵（例如 "f7"）, "game_input_mode": 布林,
+{"repeat": -1 無限或 >=1, "hotkey": 啟動熱鍵（例如 "f7"）,
+ "game_input_mode": 布林, "window_message_mode": 可選布林,
+ "scan_pulse_mode": 可選布林, "background_mode": 可選布林（僅 Windows；四種模式至多擇一為 true）,
  "humanize_jitter_pct": 0~100（時間隨機抖動）, "speed": 倍速,
  "timed_keys": [{"key": "f1", "interval_sec": 120, "hold_ms": 100}]（定時技能：每隔幾秒在
  動作之間自動按一次，buff／補飢餓度用；不要再在動作序列裡另外放這些鍵）}
-遊戲一般要 game_input_mode=true。AI 聊天自動回覆（chat_reply）與序列輸入（sequence_input）
+遊戲一般要 game_input_mode=true；若使用者需要在目標視窗被其他視窗蓋住（不可最小化）時於背景執行，
+才使用 background_mode=true（僅限 Windows，且取決於目標程式是否接受標準 Win32 背景訊息與 PrintWindow 擷取）。
+AI 聊天自動回覆（chat_reply）與序列輸入（sequence_input）
 請引導使用者在腳本編輯器用介面設定，不要自己產生這兩段 JSON。
 
 按鍵名一律小寫英文，例如 a、b、1、enter、space、tab、esc、shift、ctrl、alt、
@@ -129,7 +135,7 @@ up、down、left、right、f1～f12。座標為目標視窗相對座標。
 {"name": 名稱, "target_window": {"title_pattern": 視窗標題regex, "app_name": 可選},
  "region": 可選 [x,y,w,h], "condition": 條件, "triggers": [觸發動作...],
  "interval_sec": 可選 >0, "cooldown_sec": 可選 >=0, "enabled": 可選布林,
- "attach_screenshot": 可選布林}
+ "attach_screenshot": 可選布林, "background_capture": 可選布林（僅 Windows；背景視窗截圖，視窗被蓋住時仍可監看，不可最小化）}
 
 ## condition
 - OCR 文字：{"type":"text", "pattern":文字或regex, "mode":"contains"/"regex",
@@ -187,7 +193,7 @@ BOUNDARY = """\
 以下請求一律婉拒並簡短說明原因，不提供替代作法：
 - 反偵測、反外掛/反作弊繞過、隱匿自動化痕跡
 - 驗證碼（CAPTCHA）辨識或繞過
-- 對背景（非前景）視窗注入輸入等規避類手法
+- 透過掛鉤（hooking）、核心驅動、DLL／記憶體注入或偽造焦點等規避反作弊／焦點保護的手法（僅支援本工具內建的標準 Windows API 背景模式，且目標視窗不可最小化）
 """
 
 

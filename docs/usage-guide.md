@@ -73,8 +73,18 @@ numpad 7 由作業系統送出的本來就是 Home，因此會錄成 `home`—�
 | 遊戲模式 | 透過 DirectInput scan code 輸入。 |
 | 前景訊息相容模式 | 對目前前景目標視窗傳送 WM_KEYDOWN／WM_KEYUP。 |
 | 掃描碼脈衝模式 | 將長按拆成約 18ms 按下與 12ms 放開，反覆觸發按鍵。 |
+| 背景模式 | 透過 Win32 `PostMessageW` 送出鍵盤與滑鼠輸入，並以 `PrintWindow`（`PW_RENDERFULLCONTENT`）擷取目標視窗畫面。 |
 
-Windows 提供四種每腳本鍵盤輸入模式。若一般模式與遊戲模式都收不到特定方向鍵，可先選「前景訊息相容模式」；它只會對目前位於前景、且與腳本目標 HWND 相符的視窗送出訊息，不支援背景輸入。目標程式若不處理視窗鍵盤訊息，可改試「掃描碼脈衝模式」，把長按切成反覆掃描碼按下/放開。兩種相容模式仍只使用標準 Windows 輸入 API，若目標程式過濾注入輸入，仍可能無效。
+Windows 提供五種每腳本鍵盤輸入模式（遊戲／前景訊息相容／掃描碼脈衝／背景四種模式至多擇一啟用）。若一般模式與遊戲模式都收不到特定方向鍵，可先選「前景訊息相容模式」；它只會對目前位於前景、且與腳本目標 HWND 相符的視窗送出訊息，不支援背景輸入。目標程式若不處理視窗鍵盤訊息，可改試「掃描碼脈衝模式」，把長按切成反覆掃描碼按下/放開。
+
+若要在腳本執行期間把目標視窗放到背景（被其他視窗蓋住）並繼續在前台正常操作電腦，可選擇「背景模式」（對應腳本設定 `background_mode: true`）：
+
+- **運作方式**：鍵盤、文字、滑鼠與 `*_checked` 操作全程透過 `PostMessageW`（含子視窗座標解析）送往目標視窗，畫面判斷與視覺功能（含聊天自動回覆與圖片順序輸入）改用 `PrintWindow`（`PW_RENDERFULLCONTENT`）直接擷取目標視窗，執行期間不會把目標視窗切回前景，也不會移動實體滑鼠游標。
+- **不可最小化**：目標視窗可被其他視窗遮擋，但**不可最小化**（Windows DWM 在視窗最小化時會停止繪製畫面並拒收背景操作）。若視窗最小化或關閉，腳本會立即報錯中止並釋放已按住的按鍵。
+- **目標程式相容性**：僅使用標準 Win32 API，不包含掛鉤、驅動或注入等繞過手段。目標程式在失焦時仍須接受標準 Win32 視窗訊息與 `PrintWindow` 渲染；僅讀取 DirectInput / Raw Input / `GetAsyncKeyState` 的遊戲或獨佔渲染視窗可能不適用。
+- **緊急停止行為**：執行背景模式腳本時，為避免使用者操作前景視窗時誤觸，會自動停用「滑鼠左上角緊急停止」（`corner_failsafe`），**F10**（或自訂緊急停止熱鍵）仍保持有效。
+- **監看規則背景擷取**：監看規則預設仍採螢幕截圖；Windows 規則編輯器提供「背景視窗截圖（視窗被蓋住時仍可監看；不可最小化）」核取方塊（對應規則 JSON `background_capture: true`），啟用後同樣以 `PrintWindow` 擷取目標視窗，且規則觸發 `run_script` 時會套用目標腳本各自的輸入模式。
+- **平台限制**：背景模式與 `background_capture` 僅支援 Windows；於 macOS 嘗試執行會明確報錯中止。
 
 ## 圖像模板與監看
 
@@ -278,10 +288,10 @@ src/keyboard_executor/
 | 能力 | 套件 |
 |------|------|
 | GUI | PySide6 |
-| 輸入模擬 | pynput；Windows 遊戲補充 pydirectinput；前景視窗相容模式使用 Win32 PostMessage |
+| 輸入模擬 | pynput；Windows 遊戲補充 pydirectinput；前景訊息與背景模式使用 Win32 PostMessageW |
 | 全域監聽 | pynput |
 | 視窗控制 | pywinctl |
-| 截圖 | mss |
+| 截圖 | mss；Windows 背景模式與規則背景截圖使用 Win32 PrintWindow |
 | OCR | 全入口共用 PP-OCRv6 tiny + ONNX Runtime（CPU、離線模型） |
 | 模板比對 | opencv-python + numpy |
 | 打包 | PyInstaller |

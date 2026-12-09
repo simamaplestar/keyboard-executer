@@ -57,3 +57,11 @@ def test_manual_tells_assistant_to_ask_before_guessing():
     p = build_system_prompt(None)
     for needle in ("先反問", "目標視窗", "攻擊", "小地圖", "goto_index", "從 0 起算", "name"):
         assert needle in p
+
+
+def test_manual_documents_background_mode_and_preserves_boundaries():
+    p = build_system_prompt(None)
+    assert "background_mode" in p
+    assert "不可最小化" in p or "最小化" in p
+    for needle in ("反偵測", "驗證碼", "婉拒"):
+        assert needle in p
