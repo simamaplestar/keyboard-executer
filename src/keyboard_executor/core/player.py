@@ -134,24 +134,35 @@ class Player:
     def _direction_combo(self, backend, keys, lead_keys, hold):
         """方向鍵先按住，另一鍵按完放開後方向鍵才放；finally 保證全部放鍵。"""
         pressed = []
+        primary_exc: BaseException | None = None
         try:
             for key in keys[:lead_keys]:
-                pressed.append(key)
                 backend.key_down(key)
+                pressed.append(key)
             self._sleep(DIRECTION_LEAD_MS / 1000)
             if self._stop.is_set():
                 return
             for key in keys[lead_keys:]:
-                pressed.append(key)
                 backend.key_down(key)
+                pressed.append(key)
             self._sleep(hold)
             while len(pressed) > lead_keys:
                 backend.key_up(pressed.pop())
             if not self._stop.is_set():
                 self._sleep(DIRECTION_TRAIL_MS / 1000)
+        except BaseException as exc:
+            primary_exc = exc
+            raise
         finally:
+            first_exc: Exception | None = None
             while pressed:
-                backend.key_up(pressed.pop())
+                try:
+                    backend.key_up(pressed.pop())
+                except Exception as exc:
+                    if first_exc is None:
+                        first_exc = exc
+            if primary_exc is None and first_exc is not None:
+                raise first_exc
 
     def _sequence_epoch(self):
         return (self._pause.count if self._pause else 0,
@@ -354,6 +365,11 @@ class Player:
         cap = self._platform.screen_capture
         if cap is None:
             raise _PlayerAbort("此動作需要螢幕擷取能力，但平台未提供")
+        if (
+            self._is_background()
+            and not getattr(cap, "supports_background_window_capture", False)
+        ):
+            raise _PlayerAbort("背景模式需要支援背景視窗擷取的後端")
         return cap
 
     def _prepare_region(self, win: WindowInfo, region):

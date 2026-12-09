@@ -95,7 +95,10 @@ class FakeWindowManager(WindowManager):
         return window in self.windows
 
     def is_minimized(self, window: WindowInfo) -> bool:
-        return window in self.minimized or window.handle in self.minimized
+        return any(
+            m is window or m is window.handle or m == window or m == window.handle
+            for m in self.minimized
+        )
 
 
 class FakeInputHook(InputHook):

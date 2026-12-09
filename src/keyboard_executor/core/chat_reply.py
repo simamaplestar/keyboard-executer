@@ -1057,6 +1057,11 @@ class ChatReplySession:
         cap = self._platform.screen_capture
         if cap is None or self._platform.ocr_engine is None:
             raise RuntimeError("此平台缺少截圖或 OCR 能力")
+        if (
+            self._is_background()
+            and not getattr(cap, "supports_background_window_capture", False)
+        ):
+            raise RuntimeError("背景模式需要支援背景視窗擷取的後端")
         fresh = self._platform.window_manager.refresh(win)
         if fresh is None:
             raise RuntimeError("目標視窗已關閉")

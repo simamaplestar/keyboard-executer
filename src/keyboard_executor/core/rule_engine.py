@@ -133,6 +133,9 @@ class RuleEngine:
         if not rule.background_capture:
             return self._platform.screen_capture
         if self._background_capture is None:
+            if getattr(self._platform.screen_capture, "supports_background_window_capture", False):
+                self._background_capture = self._platform.screen_capture
+                return self._background_capture
             if self._platform_factory is None:
                 raise RuntimeError("此執行環境未提供背景視窗截圖能力")
             cap = self._platform_factory(background_mode=True).screen_capture

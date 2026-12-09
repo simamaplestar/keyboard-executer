@@ -464,3 +464,91 @@ def test_sequence_submitter_background_submits_without_activate_and_aborts_on_mi
     wm_chk.minimized.add(win_chk)
     with pytest.raises(RuntimeError):
         sub_chk._check(win_chk, 1, (0, 0, 500, 500))
+
+
+def test_sequence_submitter_ctrl_a_releases_ctrl_when_a_fails_on_minimize():
+    from keyboard_executor.platforms.win32.input import Win32InputBackend
+    from tests.platforms.test_win32_background_input import SpyBackgroundUser32, SpyKeyboard, SpyMouse, SpyPdi
+
+    def _run_case(*, minimize_in_key_down: bool):
+        stop = threading.Event()
+        user32 = SpyBackgroundUser32(hwnd=0x1234)
+        user32.point_children[(0x1234, 80, 220)] = 0x1234
+        backend = Win32InputBackend(
+            background_mode=True, pdi=SpyPdi(), user32=user32,
+            keyboard=SpyKeyboard(), mouse=SpyMouse(), sleep=lambda _s: None,
+        )
+        win = WindowInfo(0x1234, "記事本", "app", 0, 0, 500, 500, is_active=False)
+        wm = FakeWindowManager([win])
+        platform = Platform(
+            input_backend=backend,
+            window_manager=wm,
+            screen_capture=FakeScreenCapture(supports_bg=True),
+            background_mode=True,
+        )
+        watcher = ReadyWatcher()
+        now = [1.0]
+        submitter = SequenceSubmitter(
+            platform, sequence_config_from_dict(seq_config_data()), watcher, stop, clock=lambda: now[0]
+        )
+
+        if minimize_in_key_down:
+            orig_key_down = backend.key_down
+
+            def minimize_right_before_a(key):
+                if key == "a":
+                    user32.iconic.add(0x1234)
+                    wm.minimized.add(win)
+                return orig_key_down(key)
+
+            backend.key_down = minimize_right_before_a
+        else:
+            orig_post = user32.PostMessageW
+
+            def minimize_after_ctrl_post(hwnd, msg, wp, lp):
+                res = orig_post(hwnd, msg, wp, lp)
+                if msg == 0x0100 and wp == 0x11:
+                    user32.iconic.add(0x1234)
+                    wm.minimized.add(win)
+                return res
+
+            user32.PostMessageW = minimize_after_ctrl_post
+
+        assert submitter.run(win) is False
+        assert watcher.clicked == 0
+        key_ops = [(op[1], op[2]) for op in user32.ops if op[1] in (0x0100, 0x0101)]
+        assert key_ops == [(0x0100, 0x11), (0x0101, 0x11)]
+        assert backend._bg_held == {}
+
+    _run_case(minimize_in_key_down=False)
+    _run_case(minimize_in_key_down=True)
+
+
+def test_chat_reply_and_sequence_capture_fail_closed_when_capture_unsupported():
+    session, _, _, _, cap, win, stop = _make_chat_session(
+        background_mode=True,
+        is_active=False,
+        supports_bg=False,
+    )
+    try:
+        with pytest.raises(RuntimeError, match="背景模式需要支援背景視窗擷取的後端"):
+            session._capture(win)
+        assert cap.captures == []
+        assert cap.window_captures == []
+    finally:
+        stop.set()
+        session.close()
+
+    seq_win = WindowInfo(1, "記事本", "app", 0, 0, 500, 500, is_active=False)
+    seq_cap = _NoRawCaptureScreenCapture(np.zeros((500, 500, 3), dtype=np.uint8), supports_bg=False)
+    seq_platform = Platform(
+        input_backend=FakeInputBackend(),
+        window_manager=FakeWindowManager([seq_win]),
+        screen_capture=seq_cap,
+        ocr_engine=FakeOcrEngine(),
+        background_mode=True,
+    )
+    with pytest.raises(RuntimeError, match="背景模式需要支援背景視窗擷取的後端"):
+        capture_region(seq_platform, seq_win, (10, 20, 30, 40))
+    assert seq_cap.captures == []
+    assert seq_cap.window_captures == []

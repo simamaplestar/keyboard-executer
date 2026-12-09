@@ -273,10 +273,21 @@ class Win32InputBackend(PynputInputBackend):
                 "目標視窗已最小化，背景模式無法送出輸入，請還原視窗（可置於其他視窗後方）")
         return hwnd
 
+    def _is_usable_child(self, hwnd: int) -> bool:
+        if not self._user32.IsWindow(hwnd):
+            return False
+        is_visible = getattr(self._user32, "IsWindowVisible", None)
+        if is_visible is not None and not is_visible(hwnd):
+            return False
+        is_enabled = getattr(self._user32, "IsWindowEnabled", None)
+        if is_enabled is not None and not is_enabled(hwnd):
+            return False
+        return True
+
     def _resolve_keyboard_target(self) -> int:
         hwnd = self._require_bg_hwnd()
         if self._keyboard_hwnd is not None:
-            if self._user32.IsWindow(self._keyboard_hwnd):
+            if self._is_usable_child(self._keyboard_hwnd):
                 return self._keyboard_hwnd
             self._keyboard_hwnd = None
         enum_fn = getattr(self._user32, "EnumChildWindows", None)
@@ -460,9 +471,19 @@ class Win32InputBackend(PynputInputBackend):
         if self._window_message_mode or self._background_mode:
             vk, modifiers = self._message_key(key)
             post = self._post_bg_key if self._background_mode else self._post_message_key
-            for modifier in modifiers:
-                post(modifier, True)
-            post(vk, True)
+            posted_modifiers: list[int] = []
+            try:
+                for modifier in modifiers:
+                    post(modifier, True)
+                    posted_modifiers.append(modifier)
+                post(vk, True)
+            except Exception:
+                for modifier in reversed(posted_modifiers):
+                    try:
+                        post(modifier, False)
+                    except Exception:
+                        pass
+                raise
             return
         if self._pdi is None:
             return super().key_down(key)
@@ -472,34 +493,62 @@ class Win32InputBackend(PynputInputBackend):
         if self._window_message_mode or self._background_mode:
             vk, modifiers = self._message_key(key)
             post = self._post_bg_key if self._background_mode else self._post_message_key
-            post(vk, False)
-            for modifier in reversed(modifiers):
-                post(modifier, False)
-            return
-        if self._pdi is None:
-            return super().key_up(key)
-        self._pdi.keyUp(_pdi_key(key))
-
-    def key_combo(self, keys: list[str]) -> None:
-        if not self._background_mode:
-            super().key_combo(keys)
-            return
-        pressed: list[str] = []
-        try:
-            for k in keys:
-                self.key_down(k)
-                pressed.append(k)
-            self._sleep(_COMBO_HOLD)
-        finally:
             first_exc: Exception | None = None
-            for k in reversed(pressed):
+            for code in (vk, *reversed(modifiers)):
                 try:
-                    self.key_up(k)
+                    post(code, False)
                 except Exception as exc:
                     if first_exc is None:
                         first_exc = exc
             if first_exc is not None:
                 raise first_exc
+            return
+        if self._pdi is None:
+            return super().key_up(key)
+        self._pdi.keyUp(_pdi_key(key))
+
+    def key_combo_down(self, keys: list[str]) -> None:
+        pressed: list[str] = []
+        try:
+            for k in keys:
+                self.key_down(k)
+                pressed.append(k)
+        except Exception:
+            for k in reversed(pressed):
+                try:
+                    self.key_up(k)
+                except Exception:
+                    pass
+            raise
+
+    def key_combo_up(self, keys: list[str]) -> None:
+        first_exc: Exception | None = None
+        for k in reversed(keys):
+            try:
+                self.key_up(k)
+            except Exception as exc:
+                if first_exc is None:
+                    first_exc = exc
+        if first_exc is not None:
+            raise first_exc
+
+    def key_combo(self, keys: list[str]) -> None:
+        if not self._background_mode:
+            super().key_combo(keys)
+            return
+        self.key_combo_down(keys)
+        primary_exc: BaseException | None = None
+        try:
+            self._sleep(_COMBO_HOLD)
+        except BaseException as exc:
+            primary_exc = exc
+            raise
+        finally:
+            try:
+                self.key_combo_up(keys)
+            except Exception:
+                if primary_exc is None:
+                    raise
 
     def key_repeat_interval(self, key: str) -> float | None:
         del key

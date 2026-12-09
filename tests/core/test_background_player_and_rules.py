@@ -717,3 +717,250 @@ def test_rule_engine_background_capture_fails_closed_when_window_minimized(caplo
     assert fg_cap.captures == []
     assert engine._fail_streak["最小化背景規則"] == 1
     assert "最小化" in caplog.text
+
+
+def test_player_background_direction_combo_and_hold_combo_release_held_keys_on_minimize():
+    from keyboard_executor.platforms.win32.input import Win32InputBackend
+    from tests.platforms.test_win32_background_input import SpyBackgroundUser32, SpyKeyboard, SpyMouse, SpyPdi
+
+    def _bg_win(hwnd=0x1234):
+        return WindowInfo(
+            handle=hwnd, title="背景遊戲", app_name="Game",
+            x=0, y=0, width=800, height=600, is_active=False,
+        )
+
+    # 1) _direction_combo(["down", "space"]) 在方向鍵領先等待期間最小化：必須放開 down，不可按 space
+    user32 = SpyBackgroundUser32(hwnd=0x1234)
+    win = _bg_win(0x1234)
+    wm = FakeWindowManager([win])
+    backend = Win32InputBackend(
+        background_mode=True, pdi=SpyPdi(), user32=user32,
+        keyboard=SpyKeyboard(), mouse=SpyMouse(), sleep=lambda _s: None,
+    )
+
+    def minimize_in_lead(seconds):
+        del seconds
+        user32.iconic.add(0x1234)
+        wm.minimized.add(win)
+
+    res_dir = Player(
+        Platform(input_backend=backend, window_manager=wm, background_mode=True),
+        sleep=minimize_in_lead,
+    ).play(script_from_dict({
+        "name": "方向組合最小化",
+        "target_window": {"title_pattern": "背景遊戲"},
+        "settings": {"background_mode": True},
+        "actions": [{"type": "key_combo", "keys": ["down", "space"]}],
+    }))
+    assert res_dir.ok is False
+    assert "最小化" in res_dir.error
+    assert [(op[1], op[2]) for op in user32.ops] == [(0x0100, 0x28), (0x0101, 0x28)]
+    assert backend._bg_held == {}
+
+    # 2) _direction_combo finally 逐鍵隔離例外：finally 中釋放 down 失敗時仍必須釋放前鍵 left
+    fb = FakeInputBackend()
+    orig_up = fb.key_up
+
+    def boom_down_up(key):
+        if key == "down":
+            raise RuntimeError("release failed")
+        orig_up(key)
+
+    fb.key_up = boom_down_up
+    fb_win = _win(title="前景", is_active=True)
+    res_iso = Player(
+        Platform(input_backend=fb, window_manager=FakeWindowManager([fb_win])),
+        sleep=lambda _s: None,
+    ).play(script_from_dict({
+        "name": "方向組合隔離",
+        "target_window": {"title_pattern": "前景"},
+        "actions": [{"type": "key_combo", "keys": ["left", "down", "space"]}],
+    }))
+    assert res_iso.ok is False
+    assert "release failed" in res_iso.error
+    assert ("key_up", "space") in fb.calls
+    assert ("key_up", "left") in fb.calls
+
+    # 3) KEY_COMBO(hold_ms > 0) 在按下 ctrl 後、按 a 前最小化：必須放開 ctrl
+    user32_a = SpyBackgroundUser32(hwnd=0x1234)
+    win_a = _bg_win(0x1234)
+    wm_a = FakeWindowManager([win_a])
+    orig_post = user32_a.PostMessageW
+
+    def minimize_after_ctrl(hwnd, msg, wp, lp):
+        res = orig_post(hwnd, msg, wp, lp)
+        if msg == 0x0100 and wp == 0x11:
+            user32_a.iconic.add(0x1234)
+            wm_a.minimized.add(win_a)
+        return res
+
+    user32_a.PostMessageW = minimize_after_ctrl
+    backend_a = Win32InputBackend(
+        background_mode=True, pdi=SpyPdi(), user32=user32_a,
+        keyboard=SpyKeyboard(), mouse=SpyMouse(), sleep=lambda _s: None,
+    )
+    res_hold_down = Player(
+        Platform(input_backend=backend_a, window_manager=wm_a, background_mode=True),
+        sleep=lambda _s: None,
+    ).play(script_from_dict({
+        "name": "長按組合最小化1",
+        "target_window": {"title_pattern": "背景遊戲"},
+        "settings": {"background_mode": True},
+        "actions": [{"type": "key_combo", "keys": ["ctrl", "a"], "hold_ms": 200}],
+    }))
+    assert res_hold_down.ok is False
+    assert "最小化" in res_hold_down.error
+    assert [(op[1], op[2]) for op in user32_a.ops] == [(0x0100, 0x11), (0x0101, 0x11)]
+    assert backend_a._bg_held == {}
+
+    # 4) KEY_COMBO(hold_ms > 0) 在 hold_ms 等待途中最小化：必須反序放開 a 與 ctrl
+    user32_b = SpyBackgroundUser32(hwnd=0x1234)
+    win_b = _bg_win(0x1234)
+    wm_b = FakeWindowManager([win_b])
+    backend_b = Win32InputBackend(
+        background_mode=True, pdi=SpyPdi(), user32=user32_b,
+        keyboard=SpyKeyboard(), mouse=SpyMouse(), sleep=lambda _s: None,
+    )
+
+    def minimize_during_hold(seconds):
+        del seconds
+        user32_b.iconic.add(0x1234)
+        wm_b.minimized.add(win_b)
+
+    res_hold_mid = Player(
+        Platform(input_backend=backend_b, window_manager=wm_b, background_mode=True),
+        sleep=minimize_during_hold,
+    ).play(script_from_dict({
+        "name": "長按組合最小化2",
+        "target_window": {"title_pattern": "背景遊戲"},
+        "settings": {"background_mode": True},
+        "actions": [{"type": "key_combo", "keys": ["ctrl", "a"], "hold_ms": 200}],
+    }))
+    assert res_hold_mid.ok is True
+    assert [(op[1], op[2]) for op in user32_b.ops] == [
+        (0x0100, 0x11), (0x0100, 0x41), (0x0101, 0x41), (0x0101, 0x11),
+    ]
+    assert backend_b._bg_held == {}
+
+
+def test_minimap_mover_release_all_handles_mid_press_minimize_and_isolates_release_errors():
+    import pytest
+    from keyboard_executor.core.minimap import MinimapMover
+    from keyboard_executor.platforms.win32.input import Win32InputBackend
+    from tests.platforms.test_win32_background_input import SpyBackgroundUser32, SpyKeyboard, SpyMouse, SpyPdi
+
+    user32 = SpyBackgroundUser32(hwnd=0x1234)
+    win = WindowInfo(
+        handle=0x1234, title="背景遊戲", app_name="Game",
+        x=0, y=0, width=800, height=600, is_active=False,
+    )
+    backend = Win32InputBackend(
+        background_mode=True, pdi=SpyPdi(), user32=user32,
+        keyboard=SpyKeyboard(), mouse=SpyMouse(), sleep=lambda _s: None,
+    )
+    backend.set_target_window(win)
+    orig_post = user32.PostMessageW
+
+    def minimize_after_c(hwnd, msg, wp, lp):
+        res = orig_post(hwnd, msg, wp, lp)
+        if msg == 0x0100 and wp == 0x43:
+            user32.iconic.add(0x1234)
+        return res
+
+    user32.PostMessageW = minimize_after_c
+    t = [0.0]
+
+    def sleep(sec):
+        t[0] += sec
+
+    mover = MinimapMover(
+        lambda: (20.0, 50.0),
+        backend.key_down,
+        backend.key_up,
+        sleep,
+        lambda: t[0],
+        hold_keys=("c",),
+    )
+    with pytest.raises(RuntimeError, match="最小化"):
+        mover.walk(80.0, 3, deadline=10.0)
+    assert [(op[1], op[2]) for op in user32.ops] == [(0x0100, 0x43), (0x0101, 0x43)]
+    assert mover._held == []
+    assert backend._bg_held == {}
+
+    # 獨立 release_all() 若某一鍵釋放拋錯，仍必須嘗試釋放其餘所有鍵並清空 _held
+    released = []
+
+    def flaky_release(key):
+        released.append(key)
+        if key == "right":
+            raise RuntimeError("release right failed")
+
+    mover2 = MinimapMover(lambda: (20.0, 50.0), lambda _k: None, flaky_release, lambda _s: None, lambda: 0.0)
+    mover2._held.extend(["c", "right"])
+    with pytest.raises(RuntimeError, match="release right failed"):
+        mover2.release_all()
+    assert released == ["right", "c"]
+    assert mover2._held == []
+
+
+def test_player_background_mode_fails_closed_when_capture_unsupported():
+    class _StrictUnsupportedCapture(FakeScreenCapture):
+        def capture(self, region):
+            raise AssertionError(f"不應呼叫 capture({region})")
+
+        def capture_window(self, window, region=None):
+            raise AssertionError(f"不應呼叫 capture_window({window}, {region})")
+
+    win = _win(is_active=False)
+    for action in (
+        {"type": "wait_text", "pattern": "完成", "timeout_ms": 1000},
+        {"type": "if_image", "template": "綠標", "threshold": 0.8, "then": [{"type": "key_press", "key": "a"}]},
+        {"type": "minimap_move", "region": [0, 0, 120, 100], "target": [60, 50], "timeout_ms": 1000},
+    ):
+        cap = _StrictUnsupportedCapture(supports_bg=False)
+        platform = Platform(
+            input_backend=FakeInputBackend(),
+            window_manager=FakeWindowManager([win]),
+            screen_capture=cap,
+            ocr_engine=FakeOcrEngine(),
+            background_mode=True,
+        )
+        res = Player(platform, sleep=lambda _s: None, templates=lambda _: np.zeros((4, 4, 3), dtype=np.uint8)).play(
+            script_from_dict({
+                "name": "拒絕非背景截圖",
+                "target_window": {"title_pattern": "遊戲"},
+                "settings": {"background_mode": True},
+                "actions": [action],
+            })
+        )
+        assert res.ok is False
+        assert "背景模式需要支援背景視窗擷取的後端" in res.error
+        assert cap.captures == []
+        assert cap.window_captures == []
+
+
+def test_rule_engine_reuses_background_platform_screen_capture_without_factory():
+    win = _win(title="遊戲", is_active=False)
+    bg_cap = FakeScreenCapture(supports_bg=True)
+    ocr = FakeOcrEngine(boxes=[TextBox(text="斷線", x=0, y=0, width=10, height=10, confidence=0.9)])
+    bg_platform = Platform(
+        input_backend=FakeInputBackend(),
+        window_manager=FakeWindowManager([win]),
+        screen_capture=bg_cap,
+        ocr_engine=ocr,
+        background_mode=True,
+    )
+    notes = []
+    engine = RuleEngine(bg_platform, storage=_DictStorage(), notifier=notes.append, clock=_Clock())
+    rule = rule_from_dict({
+        "name": "直接重用背景截圖",
+        "target_window": {"title_pattern": "遊戲"},
+        "region": [1, 2, 20, 20],
+        "condition": {"type": "text", "pattern": "斷線"},
+        "triggers": [{"type": "notify", "message": "已命中"}],
+        "background_capture": True,
+    })
+
+    engine.evaluate_once([rule])
+    assert bg_cap.window_captures == [(win, [1, 2, 20, 20])]
+    assert notes == ["已命中"]

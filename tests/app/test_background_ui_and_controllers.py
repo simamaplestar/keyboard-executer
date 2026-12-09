@@ -483,3 +483,73 @@ def test_cli_play_passes_background_mode_and_disables_corner_failsafe(tmp_path, 
         hook_factory=lambda: FakeInputHook(),
     ) == 0
     assert main_watch_seen["strict"] is True
+
+
+def test_main_window_run_script_logs_background_stop_message_without_corner_failsafe(qapp, tmp_path):
+    from keyboard_executor.app.main_window import MainWindow
+    from keyboard_executor.app.settings import Settings
+    from tests.app.test_main_window import ImmediateWorker
+
+    storage = ScriptStorage(tmp_path)
+    storage.save(script_from_dict({
+        "name": "背景腳本",
+        "target_window": {"title_pattern": "記事本"},
+        "settings": {"background_mode": True},
+        "actions": [{"type": "key_press", "key": "a"}],
+    }))
+    storage.save(script_from_dict({
+        "name": "前景腳本",
+        "target_window": {"title_pattern": "記事本"},
+        "settings": {"game_input_mode": True},
+        "actions": [{"type": "key_press", "key": "a"}],
+    }))
+
+    class FakePlayer:
+        def __init__(self, *_, **__):
+            pass
+
+        def play(self, _script):
+            return PlayResult(ok=True, actions_run=1)
+
+    class SpyGuard:
+        def __init__(self, *_a, **_kw):
+            pass
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+    controller = RunController(
+        storage,
+        object(),
+        get_platform=lambda **_: object(),
+        player_factory=FakePlayer,
+        hook_factory=FakeInputHook,
+        guard_factory=SpyGuard,
+        stop_key="f8",
+    )
+    assert controller.build_job("背景腳本").background_mode is True
+    assert controller.build_job("前景腳本").background_mode is False
+
+    window = MainWindow(
+        tmp_path,
+        permission_warnings=[],
+        settings=Settings(stop_key="f8"),
+        script_storage=storage,
+        run_controller=controller,
+        worker_factory=ImmediateWorker,
+    )
+    try:
+        window._run_script("背景腳本")
+        bg_log = window.log_view.toPlainText()
+        assert "開始回放：背景腳本（背景模式已停用滑鼠左上角停止，請按 F8 緊急停止）" in bg_log
+        assert "滑鼠甩到螢幕左上角可緊急停止" not in bg_log
+
+        window.log_view.clear()
+        window._run_script("前景腳本")
+        fg_log = window.log_view.toPlainText()
+        assert "開始回放：前景腳本（F8 或滑鼠甩到螢幕左上角可緊急停止）" in fg_log
+    finally:
+        window.close()

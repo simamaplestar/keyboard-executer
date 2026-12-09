@@ -80,6 +80,7 @@ class RunController:
                             guard.stop()
                         except Exception:
                             pass  # 守護收尾失敗不影響回放結果
+        job.background_mode = script.settings.background_mode
         return job
 
     def stop(self) -> None:

@@ -39,6 +39,7 @@ _RULE_SCHEMA = {
         "cooldown_sec": {"type": "number"},
         "enabled": {"type": "boolean"},
         "attach_screenshot": {"type": "boolean"},
+        "background_capture": {"type": "boolean"},
     },
     "required": ["name", "target_window", "condition", "triggers"],
 }

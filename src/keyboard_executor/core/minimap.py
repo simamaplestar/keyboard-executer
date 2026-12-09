@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import cv2
 import numpy as np
 
@@ -92,8 +94,8 @@ class MinimapMover:
         self.last = None
 
     def _down(self, key):
-        self._held.append(key)
         self._press(key)
+        self._held.append(key)
 
     def _up(self, key):
         self._held.remove(key)
@@ -141,8 +143,31 @@ class MinimapMover:
         return '按方向鍵黃點仍未移動，可能被擋住'
 
     def release_all(self):
+        first_exc: Exception | None = None
         while self._held:
-            self._release(self._held.pop())
+            key = self._held.pop()
+            try:
+                self._release(key)
+            except Exception as exc:
+                if first_exc is None:
+                    first_exc = exc
+        if first_exc is not None:
+            raise first_exc
+
+    @contextmanager
+    def _auto_release(self):
+        primary_exc: BaseException | None = None
+        try:
+            yield
+        except BaseException as exc:
+            primary_exc = exc
+            raise
+        finally:
+            try:
+                self.release_all()
+            except Exception:
+                if primary_exc is None:
+                    raise
 
     def settle(self, limit=1.0, *, after_input=True, y_only=False):
         """等黃點連續 _SETTLE_STABLE 秒不動（y_only＝只看高度，左右滑動不算）；
@@ -179,7 +204,7 @@ class MinimapMover:
             self._sleep(_POLL)
 
     def walk(self, tx, tolerance, deadline):
-        try:
+        with self._auto_release():
             still_taps, last_x, pressed = 0, None, False
             while self._clock() < deadline:
                 self._checkpoint()
@@ -244,8 +269,6 @@ class MinimapMover:
                     observed = (final[0] - at_release) * sign
                     self.slide = min(15., max(1., (self.slide + observed) / 2))
             return False
-        finally:
-            self.release_all()
 
     def hold_move(self, tx, tolerance, deadline):
         """衝刺型攻擊移動：按住方向鍵轉身、按住期間按下 hold_keys（例如 C），一直按住直到
@@ -253,7 +276,7 @@ class MinimapMover:
         兩邊都衝不動就改用走的。"""
         if not self._hold_keys:
             raise ValueError("hold_move 需要 hold_keys")
-        try:
+        with self._auto_release():
             self._checkpoint()
             # 上一段衝刺可能還在進行（小地圖也慢半拍）：等完全停下再轉身。
             pos = self.settle(after_input=True, limit=_HOLD_SETTLE)
@@ -329,8 +352,6 @@ class MinimapMover:
                     return False
                 self._sleep(_POLL)
             return False
-        finally:
-            self.release_all()
 
     def _flip(self, why):
         """換另一邊轉身：放開技能、等衝刺完全停下，之後都用這個方向。"""
@@ -355,7 +376,7 @@ class MinimapMover:
         x_tolerance = min(x_tolerance, 1)
         if abs(tx - pos[0]) > x_tolerance and not self.walk(tx, x_tolerance, deadline):
             return False
-        try:
+        with self._auto_release():
             progressed = False
             while self._clock() < deadline:
                 self._checkpoint()
@@ -396,13 +417,11 @@ class MinimapMover:
                     return False
                 progressed = True
             return False
-        finally:
-            self.release_all()
 
     def down_jump(self, ty, tolerance, jump_key, deadline, *, quick=False):
         """quick：第一次不等高度停下（被手扶梯往上帶時高度一直變，等下去就到上層了）。"""
         unchanged, jumped, landed = 0, False, None
-        try:
+        with self._auto_release():
             while self._clock() < deadline:
                 self._checkpoint()
                 # 第一次只需確認高度；走路剛放開還在滑行也能直接下跳。
@@ -448,5 +467,3 @@ class MinimapMover:
                     unchanged = 0
                 landed = after
             return False
-        finally:
-            self.release_all()

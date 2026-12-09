@@ -33,6 +33,11 @@ def sequence_view_valid(platform, fresh) -> bool:
 
 def capture_region(platform, win, region):
     wm, cap = platform.window_manager, platform.screen_capture
+    if (
+        getattr(platform, "background_mode", False)
+        and not getattr(cap, "supports_background_window_capture", False)
+    ):
+        raise RuntimeError("背景模式需要支援背景視窗擷取的後端")
     fresh = wm.refresh(win)
     # 偵測不要求前景：視窗在背景但可見時 mss 仍取得到畫面，
     # 輸入安全由 submitter 的前景與幾何檢查把關。

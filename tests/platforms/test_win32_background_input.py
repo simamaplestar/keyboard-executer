@@ -599,3 +599,163 @@ def test_background_mode_set_target_window_clears_bg_held_only_when_target_chang
     backend.set_target_window(None)
     assert backend._keyboard_hwnd is None
     assert backend._bg_held == {}
+
+
+def test_background_mode_key_down_releases_posted_modifiers_when_later_post_fails():
+    backend, user32, _kb, _mouse, _pdi, _sleeps, _literal = make_bg_backend(hwnd=0x1234)
+    user32.scans.update({0x10: 0x2A, 0x11: 0x1D, 0x31: 0x02, 0x36: 0x07})
+
+    # 1) 單一修飾鍵（Shift+'1' -> '!'）：Shift 按下後視窗最小化，main vk 失敗時必須放開 Shift
+    user32.VkKeyScanW = lambda ch: (1 << 8) | 0x31 if ch == "!" else ord(ch.upper())
+    orig_post = user32.PostMessageW
+
+    def minimize_after_shift(hwnd, msg, wp, lp):
+        res = orig_post(hwnd, msg, wp, lp)
+        if msg == 0x0100 and wp == 0x10:
+            user32.iconic.add(0x1234)
+        return res
+
+    user32.PostMessageW = minimize_after_shift
+    with pytest.raises(RuntimeError, match="最小化"):
+        backend.key_down("!")
+    assert [(op[0], op[1], op[2]) for op in user32.ops] == [
+        (0x1234, 0x0100, 0x10),
+        (0x1234, 0x0101, 0x10),
+    ]
+    assert backend._bg_held == {}
+
+    # 2) 多修飾鍵（Shift+Ctrl+'6' -> '^'）：主鍵 PostMessageW 失敗，且釋放 Ctrl 也失敗時，仍必須釋放 Shift
+    user32.iconic.clear()
+    user32.ops.clear()
+    user32.VkKeyScanW = lambda ch: (3 << 8) | 0x36 if ch == "^" else ord(ch.upper())
+
+    def fail_main_and_ctrl_release(hwnd, msg, wp, lp):
+        user32.ops.append((hwnd, msg, wp, lp))
+        if msg == 0x0100 and wp == 0x36:
+            return 0
+        if msg == 0x0101 and wp == 0x11:
+            return 0
+        return 1
+
+    user32.PostMessageW = fail_main_and_ctrl_release
+    with pytest.raises(RuntimeError, match="無法將按鍵訊息送到目標視窗"):
+        backend.key_down("^")
+    assert [(op[0], op[1], op[2]) for op in user32.ops] == [
+        (0x1234, 0x0100, 0x10),
+        (0x1234, 0x0100, 0x11),
+        (0x1234, 0x0100, 0x36),
+        (0x1234, 0x0101, 0x11),
+        (0x1234, 0x0101, 0x10),
+    ]
+    assert backend._bg_held == {}
+
+
+def test_background_mode_key_combo_down_and_up_isolate_failures_and_release_held():
+    backend, user32, _kb, _mouse, _pdi, _sleeps, _literal = make_bg_backend(hwnd=0x1234)
+    user32.scans.update({0x12: 0x38})
+    orig_post = user32.PostMessageW
+
+    # 1) key_combo_down(["ctrl", "a"]) 在 ctrl 按下後最小化 -> a 失敗前先釋放 ctrl 並清空 _bg_held
+    def minimize_after_ctrl(hwnd, msg, wp, lp):
+        res = orig_post(hwnd, msg, wp, lp)
+        if msg == 0x0100 and wp == 0x11:
+            user32.iconic.add(0x1234)
+        return res
+
+    user32.PostMessageW = minimize_after_ctrl
+    with pytest.raises(RuntimeError, match="最小化"):
+        backend.key_combo_down(["ctrl", "a"])
+    assert [(op[1], op[2]) for op in user32.ops] == [
+        (0x0100, 0x11),
+        (0x0101, 0x11),
+    ]
+    assert backend._bg_held == {}
+
+    # 2) key_combo(["ctrl", "a"]) 途中最小化亦不得殘留 ctrl
+    user32.iconic.clear()
+    user32.ops.clear()
+    with pytest.raises(RuntimeError, match="最小化"):
+        backend.key_combo(["ctrl", "a"])
+    assert [(op[1], op[2]) for op in user32.ops] == [
+        (0x0100, 0x11),
+        (0x0101, 0x11),
+    ]
+    assert backend._bg_held == {}
+
+    # 3) key_combo_down(["ctrl", "alt", "a"]) 在 a PostMessageW 失敗時反序釋放 alt 與 ctrl
+    user32.iconic.clear()
+    user32.ops.clear()
+
+    def fail_a_down(hwnd, msg, wp, lp):
+        user32.ops.append((hwnd, msg, wp, lp))
+        if msg in (0x0100, 0x0104) and wp == 0x41:
+            return 0
+        return 1
+
+    user32.PostMessageW = fail_a_down
+    with pytest.raises(RuntimeError, match="無法將按鍵訊息送到目標視窗"):
+        backend.key_combo_down(["ctrl", "alt", "a"])
+    assert [(op[1], op[2]) for op in user32.ops] == [
+        (0x0100, 0x11),
+        (0x0104, 0x12),
+        (0x0104, 0x41),
+        (0x0105, 0x12),
+        (0x0101, 0x11),
+    ]
+    assert backend._bg_held == {}
+
+    # 4) key_combo_up(["ctrl", "alt", "a"]) 若 a 釋放失敗，仍須繼續釋放 alt 與 ctrl，並重拋首個錯誤
+    user32.PostMessageW = orig_post
+    user32.ops.clear()
+    backend.key_combo_down(["ctrl", "alt", "a"])
+    user32.ops.clear()
+
+    def fail_a_up(hwnd, msg, wp, lp):
+        user32.ops.append((hwnd, msg, wp, lp))
+        if msg in (0x0101, 0x0105) and wp == 0x41:
+            return 0
+        return 1
+
+    user32.PostMessageW = fail_a_up
+    with pytest.raises(RuntimeError, match="無法將按鍵訊息送到目標視窗"):
+        backend.key_combo_up(["ctrl", "alt", "a"])
+    assert [(op[1], op[2]) for op in user32.ops] == [
+        (0x0105, 0x41),
+        (0x0105, 0x12),
+        (0x0101, 0x11),
+    ]
+    assert backend._bg_held == {}
+
+
+def test_background_mode_resolve_keyboard_target_clears_hidden_or_disabled_child():
+    backend, user32, _kb, _mouse, _pdi, _sleeps, _literal = make_bg_backend(hwnd=0x1234)
+    user32.windows.update({0x2222, 0x3333})
+    user32.visible.update({0x2222, 0x3333})
+    user32.enabled.update({0x2222, 0x3333})
+    user32.children[0x1234] = [0x2222]
+    user32.classes[0x2222] = "Edit"
+    user32.point_children[(0x1234, 50, 60)] = 0x3333
+
+    # 點擊子控制項 0x3333 建立快取
+    backend.mouse_click(50, 60)
+    assert backend._keyboard_hwnd == 0x3333
+
+    # 1) 0x3333 變成隱藏（IsWindowVisible == 0）：清除快取並退回 0x2222
+    user32.visible.discard(0x3333)
+    user32.ops.clear()
+    backend.key_press("a")
+    backend.type_text("hi")
+    assert backend._keyboard_hwnd is None
+    assert all(op[0] == 0x2222 for op in user32.ops)
+
+    # 2) 重新顯示後再點擊取得 0x3333，接著變成停用（IsWindowEnabled == 0）：清除快取並退回 0x1234（無已知輸入子視窗時）
+    user32.visible.add(0x3333)
+    backend.mouse_click(50, 60)
+    assert backend._keyboard_hwnd == 0x3333
+    user32.enabled.discard(0x3333)
+    user32.classes[0x2222] = "Static"
+    user32.ops.clear()
+    backend.key_press("b")
+    backend.type_text("ok")
+    assert backend._keyboard_hwnd is None
+    assert all(op[0] == 0x1234 for op in user32.ops)

@@ -662,7 +662,18 @@ class MainWindow(QMainWindow):
             self.run_button.setEnabled(True)   # 載入失敗（可能已先停掉舊的）→ 恢復按鈕，避免卡死
             return
         stop_key = self._settings.stop_key.upper()
-        self.append_log(f"開始回放：{name}（{stop_key} 或滑鼠甩到螢幕左上角可緊急停止）")
+        bg_mode = getattr(job, "background_mode", None)
+        if bg_mode is None:
+            try:
+                bg_mode = self._script_storage.load(name).settings.background_mode
+            except Exception:
+                bg_mode = False
+        if bg_mode:
+            self.append_log(
+                f"開始回放：{name}（背景模式已停用滑鼠左上角停止，請按 {stop_key} 緊急停止）"
+            )
+        else:
+            self.append_log(f"開始回放：{name}（{stop_key} 或滑鼠甩到螢幕左上角可緊急停止）")
         worker = self._worker_factory(job)
         worker.progress.connect(self._on_progress)
         worker.finished.connect(self._on_run_finished)

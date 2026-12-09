@@ -90,6 +90,7 @@ class SequenceSubmitter:
                     raise RuntimeError("面板定位已過期，未點擊輸入框")
             backend.mouse_click_checked(fresh.x+x, fresh.y+y, MouseButton.LEFT, 1, check=input_check)
             pressed = []
+            primary_exc: BaseException | None = None
             try:
                 for key in ("ctrl", "a"):
                     self._check(win, rid, expected_geometry)
@@ -97,9 +98,19 @@ class SequenceSubmitter:
                     pressed.append(key)
                     backend.key_down(key)
                 self._stop.wait(.1)
+            except BaseException as exc:
+                primary_exc = exc
+                raise
             finally:
+                first_exc: Exception | None = None
                 for key in reversed(pressed):
-                    backend.key_up(key)
+                    try:
+                        backend.key_up(key)
+                    except Exception as exc:
+                        if first_exc is None:
+                            first_exc = exc
+                if primary_exc is None and first_exc is not None:
+                    raise first_exc
             for char in answer:
                 self._check(win, rid, expected_geometry)
                 backend.type_text(char)

@@ -111,3 +111,30 @@ def test_platform_base_background_defaults_and_capture_window_delegates():
 
     bg_cap = FakeScreenCapture(image=img, supports_bg=True)
     assert bg_cap.supports_background_window_capture is True
+
+
+def test_fake_window_manager_is_minimized_supports_unhashable_handles():
+    class _UnhashableHandle:
+        __hash__ = None
+
+        def __init__(self, raw):
+            self.raw = raw
+
+        def __eq__(self, other):
+            return isinstance(other, _UnhashableHandle) and self.raw == other.raw
+
+    win = WindowInfo(
+        handle=_UnhashableHandle(42), title="Unhashable", app_name="App",
+        x=0, y=0, width=100, height=100, is_active=False,
+    )
+    wm = FakeWindowManager([win])
+    assert wm.is_minimized(win) is False
+
+    wm.minimized = [win]
+    assert wm.is_minimized(win) is True
+
+    wm.minimized = [_UnhashableHandle(42)]
+    assert wm.is_minimized(win) is True
+
+    wm.minimized = []
+    assert wm.is_minimized(win) is False
