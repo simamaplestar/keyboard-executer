@@ -93,3 +93,68 @@ def test_win32_wires_force_foreground_into_window_manager():
     from keyboard_executor.platforms.win32.foreground import force_foreground
     platform = get_platform()
     assert platform.window_manager._force_foreground is force_foreground
+
+
+def test_darwin_background_mode_raises_runtime_error():
+    with pytest.raises(RuntimeError, match="Windows"):
+        get_platform(background_mode=True, _sys_platform="darwin")
+
+
+@pytest.mark.parametrize("other", ["game_input_mode", "window_message_mode", "scan_pulse_mode"])
+def test_factory_rejects_mutually_exclusive_background_mode(other):
+    with pytest.raises(ValueError, match="不能同時"):
+        get_platform(background_mode=True, _sys_platform="win32", **{other: True})
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="僅在 Windows 驗證")
+def test_win32_background_mode_wires_backend_and_window_capture():
+    from keyboard_executor.platforms.win32.capture import Win32WindowScreenCapture
+
+    platform = get_platform(background_mode=True)
+    assert platform.background_mode is True
+    assert platform.input_backend._background_mode is True
+    assert isinstance(platform.screen_capture, Win32WindowScreenCapture)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="僅在 Windows 驗證")
+def test_win32_foreground_keeps_mss_screen_capture():
+    from keyboard_executor.platforms.common.capture_mss import MssScreenCapture
+
+    platform = get_platform()
+    assert platform.background_mode is False
+    assert isinstance(platform.screen_capture, MssScreenCapture)
+
+
+def test_win32_factory_background_and_foreground_wiring_cross_platform(monkeypatch):
+    import ctypes
+    from types import SimpleNamespace
+    from keyboard_executor.platforms.common.capture_mss import MssScreenCapture
+    from keyboard_executor.platforms.win32.capture import Win32WindowScreenCapture
+    from keyboard_executor.platforms.win32.input import Win32InputBackend
+
+    fn_names = (
+        "GetForegroundWindow", "MapVirtualKeyW", "VkKeyScanW", "PostMessageW",
+        "IsWindow", "IsIconic", "IsWindowVisible", "IsWindowEnabled",
+        "ScreenToClient", "ChildWindowFromPointEx", "GetClassNameW", "EnumChildWindows",
+    )
+    fake_u32 = SimpleNamespace(**{name: SimpleNamespace() for name in fn_names})
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=fake_u32), raising=False)
+    monkeypatch.setattr(ctypes, "WINFUNCTYPE", lambda *args: ("WNDENUMPROC", args), raising=False)
+    monkeypatch.setattr(
+        "keyboard_executor.platforms.common.window_pywinctl.PywinctlWindowManager",
+        lambda force_foreground=None: SimpleNamespace(force_foreground=force_foreground),
+    )
+    monkeypatch.setattr("keyboard_executor.platforms.common.input_pynput.KeyboardController", lambda: object())
+    monkeypatch.setattr("keyboard_executor.platforms.common.input_pynput.MouseController", lambda: object())
+
+    bg_plat = get_platform(background_mode=True, _sys_platform="win32")
+    assert bg_plat.background_mode is True
+    assert isinstance(bg_plat.input_backend, Win32InputBackend)
+    assert bg_plat.input_backend._background_mode is True
+    assert isinstance(bg_plat.screen_capture, Win32WindowScreenCapture)
+
+    fg_plat = get_platform(background_mode=False, _sys_platform="win32")
+    assert fg_plat.background_mode is False
+    assert isinstance(fg_plat.input_backend, Win32InputBackend)
+    assert fg_plat.input_backend._background_mode is False
+    assert isinstance(fg_plat.screen_capture, MssScreenCapture)
