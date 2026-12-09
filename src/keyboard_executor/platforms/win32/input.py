@@ -3,8 +3,10 @@
 ``game_input_mode=True`` 時改走 pydirectinput（DirectInput scan code）；
 ``window_message_mode=True`` 時只對目前位於前景的腳本目標 HWND 送
 WM_KEYDOWN/WM_KEYUP；``scan_pulse_mode=True`` 時用 pydirectinput 掃描碼把長按
-切成短暫按下/放開脈衝。三者互斥。不做任何反偵測——目標若不接受該標準輸入路徑就
-如實失效。
+切成短暫按下/放開脈衝；``background_mode=True`` 時全程透過 Win32
+``PostMessageW`` 對背景目標視窗（含子控制項解析與 ``WM_CHAR``/滑鼠/滾輪）
+送出輸入而不搶佔前景或移動實體游標。四者互斥。不做任何反偵測——目標若不接受
+該標準輸入路徑就如實失效。
 
 game mode 覆蓋：key_press/key_combo/mouse_click/mouse_drag 全走 pdi；type_text 只有
 在每個字元都是 pdi 不需 Shift 就能打出來時（小寫字母、數字、空白、不需 Shift 的標點）
@@ -18,7 +20,7 @@ import ctypes
 from ctypes import wintypes
 
 from keyboard_executor.platforms.base import MouseButton, WindowInfo
-from keyboard_executor.platforms.common.input_pynput import _SETTLE, PynputInputBackend
+from keyboard_executor.platforms.common.input_pynput import _COMBO_HOLD, _SETTLE, PynputInputBackend
 from keyboard_executor.platforms.win32.keycodes import vk_for_key
 
 _PDI_NOSHIFT = set("abcdefghijklmnopqrstuvwxyz0123456789 `-=[]\\;',./")
@@ -46,8 +48,24 @@ def _pdi_key(name: str) -> str:
 
 _WM_KEYDOWN = 0x0100
 _WM_KEYUP = 0x0101
+_WM_CHAR = 0x0102
 _WM_SYSKEYDOWN = 0x0104
 _WM_SYSKEYUP = 0x0105
+_WM_MOUSEMOVE = 0x0200
+_WM_LBUTTONDOWN = 0x0201
+_WM_LBUTTONUP = 0x0202
+_WM_RBUTTONDOWN = 0x0204
+_WM_RBUTTONUP = 0x0205
+_WM_MBUTTONDOWN = 0x0207
+_WM_MBUTTONUP = 0x0208
+_WM_MOUSEWHEEL = 0x020A
+_WM_MOUSEHWHEEL = 0x020E
+_MK_LBUTTON = 0x0001
+_MK_RBUTTON = 0x0002
+_MK_MBUTTON = 0x0010
+_WHEEL_DELTA = 120
+_CWP_FLAGS = 0x0001 | 0x0002 | 0x0004
+_VK_RETURN = 0x0D
 _VK_SHIFT = 0x10
 _VK_CONTROL = 0x11
 _VK_MENU = 0x12
@@ -61,6 +79,24 @@ _EXTENDED_VKS = {
     0x5B, 0x5C, 0x5D,             # Windows/Menu
     0x6F, 0x90, 0xA3, 0xA5,       # Divide/NumLock/right Ctrl/right Alt
 }
+_KNOWN_INPUT_CLASSES = frozenset({
+    "Edit",
+    "RichEditD2DPT",
+    "RICHEDIT50W",
+    "RICHEDIT20W",
+    "Chrome_RenderWidgetHostHWND",
+})
+_BG_BUTTON = {
+    MouseButton.LEFT: (_WM_LBUTTONDOWN, _WM_LBUTTONUP, _MK_LBUTTON),
+    MouseButton.RIGHT: (_WM_RBUTTONDOWN, _WM_RBUTTONUP, _MK_RBUTTON),
+    MouseButton.MIDDLE: (_WM_MBUTTONDOWN, _WM_MBUTTONUP, _MK_MBUTTON),
+}
+_UNUSED = object()
+
+
+def _pack_lparam(x: int, y: int) -> int:
+    """將帶號 16-bit x/y 座標封裝為 Win32 LPARAM（保留負值雙螢幕座標）。"""
+    return ((int(y) & 0xFFFF) << 16) | (int(x) & 0xFFFF)
 
 
 def _pdi_typeable(text: str) -> bool:
@@ -74,17 +110,33 @@ class Win32InputBackend(PynputInputBackend):
     def __init__(self, game_input_mode: bool = False,
                  window_message_mode: bool = False,
                  scan_pulse_mode: bool = False,
+                 background_mode: bool = False,
                  pdi=None, user32=None, literal_typer=None, **kwargs):
-        if sum((game_input_mode, window_message_mode, scan_pulse_mode)) > 1:
+        if sum((game_input_mode, window_message_mode, scan_pulse_mode, background_mode)) > 1:
             raise ValueError("鍵盤輸入模式不能同時啟用")
+        if background_mode:
+            # 背景模式絕不退回 pynput，未注入測試替身時也不建立全域 Controller。
+            if kwargs.get("keyboard") is None:
+                kwargs["keyboard"] = _UNUSED
+            if kwargs.get("mouse") is None:
+                kwargs["mouse"] = _UNUSED
         super().__init__(**kwargs)
+        if background_mode:
+            if self._kb is _UNUSED:
+                self._kb = None
+            if self._mouse is _UNUSED:
+                self._mouse = None
         self._pdi = None
         self._literal_typer = literal_typer
         self._window_message_mode = window_message_mode
         self._scan_pulse_mode = scan_pulse_mode
+        self._background_mode = background_mode
         self._message_hwnd: int | None = None
+        self._keyboard_hwnd: int | None = None
         self._message_held: set[int] = set()
+        self._bg_held: dict[int, int] = {}
         self._user32 = user32
+        self._wndenumproc = None
         if game_input_mode or scan_pulse_mode:
             if pdi is None:
                 import pydirectinput as pdi
@@ -94,29 +146,65 @@ class Win32InputBackend(PynputInputBackend):
                 for _name, _scan in _PDI_NUMPAD_SCANCODES.items():
                     mapping.setdefault(_name, _scan)
             self._pdi = pdi
-        if window_message_mode and self._user32 is None:
-            self._user32 = ctypes.windll.user32
-            self._user32.GetForegroundWindow.restype = wintypes.HWND
-            self._user32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
-            self._user32.MapVirtualKeyW.restype = wintypes.UINT
-            self._user32.VkKeyScanW.argtypes = [wintypes.WCHAR]
-            self._user32.VkKeyScanW.restype = ctypes.c_short
-            self._user32.PostMessageW.argtypes = [
-                wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-            self._user32.PostMessageW.restype = wintypes.BOOL
+        if (window_message_mode or background_mode) and self._user32 is None:
+            self._user32 = self._init_real_user32(background_mode=background_mode)
+
+    def _init_real_user32(self, *, background_mode: bool):
+        u32 = ctypes.windll.user32
+        u32.GetForegroundWindow.restype = wintypes.HWND
+        u32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
+        u32.MapVirtualKeyW.restype = wintypes.UINT
+        u32.VkKeyScanW.argtypes = [wintypes.WCHAR]
+        u32.VkKeyScanW.restype = ctypes.c_short
+        u32.PostMessageW.argtypes = [
+            wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        u32.PostMessageW.restype = wintypes.BOOL
+        if background_mode:
+            u32.IsWindow.argtypes = [wintypes.HWND]
+            u32.IsWindow.restype = wintypes.BOOL
+            u32.IsIconic.argtypes = [wintypes.HWND]
+            u32.IsIconic.restype = wintypes.BOOL
+            u32.IsWindowVisible.argtypes = [wintypes.HWND]
+            u32.IsWindowVisible.restype = wintypes.BOOL
+            u32.IsWindowEnabled.argtypes = [wintypes.HWND]
+            u32.IsWindowEnabled.restype = wintypes.BOOL
+            u32.ScreenToClient.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+            u32.ScreenToClient.restype = wintypes.BOOL
+            u32.ChildWindowFromPointEx.argtypes = [
+                wintypes.HWND, wintypes.POINT, wintypes.UINT]
+            u32.ChildWindowFromPointEx.restype = wintypes.HWND
+            u32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+            u32.GetClassNameW.restype = ctypes.c_int
+            # WINFUNCTYPE 僅存在於 Windows；保持於 real-user32 路徑內以便跨平台測試。
+            self._wndenumproc = ctypes.WINFUNCTYPE(
+                wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+            u32.EnumChildWindows.argtypes = [
+                wintypes.HWND, self._wndenumproc, wintypes.LPARAM]
+            u32.EnumChildWindows.restype = wintypes.BOOL
+        return u32
+
+    @property
+    def requires_foreground(self) -> bool:
+        """背景模式不需拉至前景；其餘模式維持前景要求。"""
+        return not self._background_mode
 
     def set_target_window(self, window: WindowInfo | None) -> None:
         """綁定訊息接收 HWND；其他輸入模式保留但不使用。"""
         if window is None:
             self._message_hwnd = None
+            self._keyboard_hwnd = None
             return
         native = window.handle
         if hasattr(native, "getHandle"):
             native = native.getHandle()
         try:
-            self._message_hwnd = int(native)
+            hwnd = int(native)
         except (TypeError, ValueError) as e:
+            self._keyboard_hwnd = None
             raise RuntimeError("無法取得目標視窗的 Windows handle") from e
+        if hwnd != self._message_hwnd:
+            self._keyboard_hwnd = None
+        self._message_hwnd = hwnd
 
     def _message_key(self, key: str) -> tuple[int, list[int]]:
         vk = vk_for_key(key)
@@ -138,6 +226,20 @@ class Win32InputBackend(PynputInputBackend):
             modifiers.append(_VK_MENU)
         return raw & 0xFF, modifiers
 
+    def _build_key_message(self, vk: int, down: bool, held_vks) -> tuple[int, int]:
+        scan = int(self._user32.MapVirtualKeyW(vk, 0)) & 0xFF
+        lparam = 1 | (scan << 16)
+        if vk in _EXTENDED_VKS:
+            lparam |= 1 << 24
+        system = vk == _VK_MENU or _VK_MENU in held_vks
+        if down and vk in held_vks:
+            lparam |= 1 << 30  # 實體鍵盤自動重複：previous key state=1
+        elif not down:
+            lparam |= (1 << 30) | (1 << 31)
+        message = (_WM_SYSKEYDOWN if down else _WM_SYSKEYUP) if system else (
+            _WM_KEYDOWN if down else _WM_KEYUP)
+        return message, lparam
+
     def _post_message_key(self, vk: int, down: bool) -> None:
         hwnd = self._message_hwnd
         if hwnd is None:
@@ -147,17 +249,7 @@ class Win32InputBackend(PynputInputBackend):
         # focus change; new key-downs and unrelated releases remain foreground-only.
         if (not foreground or int(foreground) != hwnd) and (down or vk not in self._message_held):
             raise RuntimeError("目標視窗已不是前景視窗，已停止送出按鍵訊息")
-        scan = int(self._user32.MapVirtualKeyW(vk, 0)) & 0xFF
-        lparam = 1 | (scan << 16)
-        if vk in _EXTENDED_VKS:
-            lparam |= 1 << 24
-        system = vk == _VK_MENU or _VK_MENU in self._message_held
-        if down and vk in self._message_held:
-            lparam |= 1 << 30  # 實體鍵盤自動重複：previous key state=1
-        elif not down:
-            lparam |= (1 << 30) | (1 << 31)
-        message = (_WM_SYSKEYDOWN if down else _WM_SYSKEYUP) if system else (
-            _WM_KEYDOWN if down else _WM_KEYUP)
+        message, lparam = self._build_key_message(vk, down, self._message_held)
         if not self._user32.PostMessageW(hwnd, message, vk, lparam):
             raise RuntimeError("無法將按鍵訊息送到目標視窗")
         if down:
@@ -165,12 +257,195 @@ class Win32InputBackend(PynputInputBackend):
         else:
             self._message_held.discard(vk)
 
+    def _require_bg_hwnd(self, *, allow_minimized: bool = False) -> int:
+        hwnd = self._message_hwnd
+        if hwnd is None:
+            raise RuntimeError("背景模式尚未綁定目標視窗")
+        if not self._user32.IsWindow(hwnd):
+            raise RuntimeError("目標視窗已關閉")
+        if not allow_minimized and self._user32.IsIconic(hwnd):
+            raise RuntimeError(
+                "目標視窗已最小化，背景模式無法送出輸入，請還原視窗（可置於其他視窗後方）")
+        return hwnd
+
+    def _resolve_keyboard_target(self) -> int:
+        hwnd = self._require_bg_hwnd()
+        if self._keyboard_hwnd is not None:
+            if self._user32.IsWindow(self._keyboard_hwnd):
+                return self._keyboard_hwnd
+            self._keyboard_hwnd = None
+        enum_fn = getattr(self._user32, "EnumChildWindows", None)
+        if enum_fn is not None:
+            matched: list[int] = []
+
+            def _on_child(child_hwnd, _lparam):
+                if not self._user32.IsWindowVisible(child_hwnd):
+                    return True
+                if not self._user32.IsWindowEnabled(child_hwnd):
+                    return True
+                buf = ctypes.create_unicode_buffer(256)
+                cls = buf.value if self._user32.GetClassNameW(child_hwnd, buf, len(buf)) else ""
+                if cls in _KNOWN_INPUT_CLASSES:
+                    matched.append(int(child_hwnd))
+                    return False
+                return True
+
+            callback = self._wndenumproc(_on_child) if self._wndenumproc is not None else _on_child
+            enum_fn(hwnd, callback, 0)
+            if matched:
+                return matched[0]
+        return hwnd
+
+    def _bg_post(self, hwnd: int, message: int, wparam: int, lparam: int,
+                 *, error: str = "無法將滑鼠訊息送到目標視窗") -> None:
+        if not self._user32.PostMessageW(hwnd, message, wparam, lparam):
+            raise RuntimeError(error)
+
+    def _post_bg_key(self, vk: int, down: bool) -> None:
+        if not down and vk in self._bg_held:
+            self._require_bg_hwnd(allow_minimized=True)
+            target = self._bg_held[vk]
+            if not self._user32.IsWindow(target):
+                self._bg_held.pop(vk, None)
+                return
+        else:
+            self._require_bg_hwnd(allow_minimized=False)
+            if down and vk in self._bg_held and self._user32.IsWindow(self._bg_held[vk]):
+                target = self._bg_held[vk]
+            else:
+                target = self._resolve_keyboard_target()
+        message, lparam = self._build_key_message(vk, down, self._bg_held)
+        self._bg_post(target, message, vk, lparam, error="無法將按鍵訊息送到目標視窗")
+        if down:
+            self._bg_held[vk] = target
+        else:
+            self._bg_held.pop(vk, None)
+
+    def _bg_type_text(self, text: str) -> None:
+        target = self._resolve_keyboard_target()
+        for ch in text.replace("\r\n", "\n"):
+            if ch in ("\r", "\n"):
+                for down in (True, False):
+                    msg, lparam = self._build_key_message(_VK_RETURN, down, ())
+                    self._bg_post(target, msg, _VK_RETURN, lparam,
+                                  error="無法將按鍵訊息送到目標視窗")
+                continue
+            encoded = ch.encode("utf-16-le")
+            for i in range(0, len(encoded), 2):
+                unit = int.from_bytes(encoded[i:i + 2], "little")
+                self._bg_post(target, _WM_CHAR, unit, 1,
+                              error="無法將文字訊息送到目標視窗")
+
+    def _client_coords(self, hwnd: int, screen_x: int, screen_y: int) -> tuple[int, int]:
+        pt = wintypes.POINT(int(screen_x), int(screen_y))
+        if not self._user32.ScreenToClient(hwnd, ctypes.pointer(pt)):
+            raise RuntimeError("無法轉換目標視窗座標")
+        return int(pt.x), int(pt.y)
+
+    def _resolve_mouse_target(self, screen_x: int, screen_y: int) -> tuple[int, int, int]:
+        """從頂層視窗遞迴尋訪最深可見可用子視窗與對應 client 座標。"""
+        target = self._require_bg_hwnd()
+        cx, cy = self._client_coords(target, screen_x, screen_y)
+        child_from_pt = getattr(self._user32, "ChildWindowFromPointEx", None)
+        if child_from_pt is None:
+            return target, cx, cy
+        for _ in range(16):
+            child = child_from_pt(target, wintypes.POINT(cx, cy), _CWP_FLAGS)
+            if not child:
+                break
+            child_hwnd = int(child)
+            if child_hwnd == target:
+                break
+            target = child_hwnd
+            cx, cy = self._client_coords(target, screen_x, screen_y)
+        return target, cx, cy
+
+    def _bg_is_target_alive(self, target: int) -> bool:
+        return (
+            self._message_hwnd is not None
+            and bool(self._user32.IsWindow(self._message_hwnd))
+            and bool(self._user32.IsWindow(target))
+        )
+
+    def _bg_mouse_click(
+        self, x: int, y: int, button: MouseButton, count: int,
+        *, check=None, before_click=None, hold_ms: int = 0,
+    ) -> None:
+        if check is not None:
+            check()
+        target, cx, cy = self._resolve_mouse_target(x, y)
+        lparam = _pack_lparam(cx, cy)
+        down_msg, up_msg, mk = _BG_BUTTON[button]
+        wait = (lambda s: self._checked_wait(s, check)) if check is not None else self._sleep
+        self._bg_post(target, _WM_MOUSEMOVE, 0, lparam)
+        wait(_SETTLE)
+        for _ in range(count):
+            if check is not None:
+                check()
+            self._require_bg_hwnd()
+            if before_click is not None:
+                before_click()
+            self._keyboard_hwnd = target if target != self._message_hwnd else None
+            self._bg_post(target, down_msg, mk, lparam)
+            if hold_ms:
+                try:
+                    self._sleep(hold_ms / 1000)
+                finally:
+                    if self._bg_is_target_alive(target):
+                        self._bg_post(target, up_msg, 0, lparam)
+            else:
+                self._bg_post(target, up_msg, 0, lparam)
+
+    def _bg_mouse_drag(
+        self, from_x: int, from_y: int, to_x: int, to_y: int,
+        button: MouseButton, *, check=None, before_press=None,
+    ) -> None:
+        if check is not None:
+            check()
+        target, sx, sy = self._resolve_mouse_target(from_x, from_y)
+        down_msg, up_msg, mk = _BG_BUTTON[button]
+        start_lp = _pack_lparam(sx, sy)
+        wait = (lambda s: self._checked_wait(s, check)) if check is not None else self._sleep
+        self._bg_post(target, _WM_MOUSEMOVE, 0, start_lp)
+        wait(_SETTLE)
+        self._require_bg_hwnd()
+        if before_press is not None:
+            before_press()
+        release_lp = start_lp
+        self._bg_post(target, down_msg, mk, start_lp)
+        try:
+            wait(_SETTLE)
+            self._require_bg_hwnd()
+            ex, ey = self._client_coords(target, to_x, to_y)
+            release_lp = _pack_lparam(ex, ey)
+            self._bg_post(target, _WM_MOUSEMOVE, mk, release_lp)
+            wait(_SETTLE)
+        finally:
+            if self._bg_is_target_alive(target):
+                self._bg_post(target, up_msg, 0, release_lp)
+
+    def _bg_scroll(self, x: int, y: int, dx: int, dy: int, *, check=None) -> None:
+        if check is not None:
+            check()
+        target, cx, cy = self._resolve_mouse_target(x, y)
+        self._bg_post(target, _WM_MOUSEMOVE, 0, _pack_lparam(cx, cy))
+        wait = (lambda s: self._checked_wait(s, check)) if check is not None else self._sleep
+        wait(_SETTLE)
+        self._require_bg_hwnd()
+        screen_lp = _pack_lparam(x, y)
+        if dy:
+            self._bg_post(target, _WM_MOUSEWHEEL, ((int(dy) * _WHEEL_DELTA) & 0xFFFF) << 16, screen_lp)
+        if dx:
+            self._bg_post(target, _WM_MOUSEHWHEEL, ((int(dx) * _WHEEL_DELTA) & 0xFFFF) << 16, screen_lp)
+
     def key_press(self, key: str, hold_ms: int = 0) -> None:
-        if self._window_message_mode:
+        if self._window_message_mode or self._background_mode:
             self.key_down(key)
-            if hold_ms > 0:
-                self._sleep(hold_ms / 1000)
-            self.key_up(key)
+            try:
+                if hold_ms > 0:
+                    self._sleep(hold_ms / 1000)
+            finally:
+                self.key_up(key)
             return
         if self._pdi is None:
             return super().key_press(key, hold_ms)
@@ -180,41 +455,59 @@ class Win32InputBackend(PynputInputBackend):
         self._pdi.keyUp(_pdi_key(key))
 
     def key_down(self, key: str) -> None:
-        if self._window_message_mode:
+        if self._window_message_mode or self._background_mode:
             vk, modifiers = self._message_key(key)
+            post = self._post_bg_key if self._background_mode else self._post_message_key
             for modifier in modifiers:
-                self._post_message_key(modifier, True)
-            self._post_message_key(vk, True)
+                post(modifier, True)
+            post(vk, True)
             return
         if self._pdi is None:
             return super().key_down(key)
         self._pdi.keyDown(_pdi_key(key))
 
     def key_up(self, key: str) -> None:
-        if self._window_message_mode:
+        if self._window_message_mode or self._background_mode:
             vk, modifiers = self._message_key(key)
-            self._post_message_key(vk, False)
+            post = self._post_bg_key if self._background_mode else self._post_message_key
+            post(vk, False)
             for modifier in reversed(modifiers):
-                self._post_message_key(modifier, False)
+                post(modifier, False)
             return
         if self._pdi is None:
             return super().key_up(key)
         self._pdi.keyUp(_pdi_key(key))
 
+    def key_combo(self, keys: list[str]) -> None:
+        if not self._background_mode:
+            super().key_combo(keys)
+            return
+        pressed: list[str] = []
+        try:
+            for k in keys:
+                self.key_down(k)
+                pressed.append(k)
+            self._sleep(_COMBO_HOLD)
+        finally:
+            for k in reversed(pressed):
+                self.key_up(k)
+
     def key_repeat_interval(self, key: str) -> float | None:
         del key
-        if self._window_message_mode:
+        if self._window_message_mode or self._background_mode:
             return _MESSAGE_REPEAT_INTERVAL_S
         if self._scan_pulse_mode:
             return _SCAN_PULSE_DOWN_S
         return None
 
     def key_repeat(self, key: str) -> float:
-        if self._window_message_mode:
+        if self._window_message_mode or self._background_mode:
             vk, _modifiers = self._message_key(key)
-            if vk not in self._message_held:
+            held = self._bg_held if self._background_mode else self._message_held
+            if vk not in held:
                 raise RuntimeError("無法重複尚未按住的按鍵")
-            self._post_message_key(vk, True)
+            post = self._post_bg_key if self._background_mode else self._post_message_key
+            post(vk, True)
             return 0.0
         if self._scan_pulse_mode:
             self._pdi.keyUp(_pdi_key(key))
@@ -224,19 +517,35 @@ class Win32InputBackend(PynputInputBackend):
         return super().key_repeat(key)
 
     def type_text(self, text: str) -> None:
+        if self._background_mode:
+            self._bg_type_text(text)
+            return
         if self._pdi is None or not _pdi_typeable(text):
             return super().type_text(text)
         for ch in text:
             self._pdi.press(ch)
 
     def type_text_literal(self, text: str) -> None:
+        if self._background_mode:
+            self._bg_type_text(text)
+            return
         from keyboard_executor.platforms.win32.text_input import send_unicode_text
         typer = self._literal_typer or send_unicode_text
         typer(text)
 
+    def mouse_move(self, x: int, y: int) -> None:
+        if self._background_mode:
+            target, cx, cy = self._resolve_mouse_target(x, y)
+            self._bg_post(target, _WM_MOUSEMOVE, 0, _pack_lparam(cx, cy))
+            return
+        super().mouse_move(x, y)
+
     def mouse_click(
         self, x: int, y: int, button: MouseButton = MouseButton.LEFT, count: int = 1
     ) -> None:
+        if self._background_mode:
+            self._bg_mouse_click(x, y, button, count)
+            return
         if self._pdi is None:
             return super().mouse_click(x, y, button, count)
         self._pdi.moveTo(x, y)
@@ -246,6 +555,10 @@ class Win32InputBackend(PynputInputBackend):
 
     def mouse_click_checked(self, x, y, button=MouseButton.LEFT, count=1, *, check,
                             before_click=None, hold_ms=0):
+        if self._background_mode:
+            self._bg_mouse_click(x, y, button, count, check=check,
+                                 before_click=before_click, hold_ms=hold_ms)
+            return
         if self._pdi is None:
             return super().mouse_click_checked(x, y, button, count, check=check,
                                                before_click=before_click, hold_ms=hold_ms)
@@ -277,6 +590,10 @@ class Win32InputBackend(PynputInputBackend):
 
     def mouse_drag_checked(self, from_x, from_y, to_x, to_y, button=MouseButton.LEFT,
                            *, check, before_press=None):
+        if self._background_mode:
+            self._bg_mouse_drag(from_x, from_y, to_x, to_y, button,
+                                check=check, before_press=before_press)
+            return
         if self._pdi is None:
             return super().mouse_drag_checked(from_x, from_y, to_x, to_y, button,
                                               check=check, before_press=before_press)
@@ -297,6 +614,9 @@ class Win32InputBackend(PynputInputBackend):
         self, from_x: int, from_y: int, to_x: int, to_y: int,
         button: MouseButton = MouseButton.LEFT,
     ) -> None:
+        if self._background_mode:
+            self._bg_mouse_drag(from_x, from_y, to_x, to_y, button)
+            return
         if self._pdi is None:
             return super().mouse_drag(from_x, from_y, to_x, to_y, button)
         self._pdi.moveTo(from_x, from_y)
@@ -306,3 +626,15 @@ class Win32InputBackend(PynputInputBackend):
         self._pdi.moveTo(to_x, to_y)
         self._sleep(_SETTLE)
         self._pdi.mouseUp(button=str(button))
+
+    def scroll(self, x: int, y: int, dx: int, dy: int) -> None:
+        if self._background_mode:
+            self._bg_scroll(x, y, dx, dy)
+            return
+        super().scroll(x, y, dx, dy)
+
+    def scroll_checked(self, x, y, dx, dy, *, check):
+        if self._background_mode:
+            self._bg_scroll(x, y, dx, dy, check=check)
+            return
+        super().scroll_checked(x, y, dx, dy, check=check)
