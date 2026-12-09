@@ -507,3 +507,95 @@ def test_background_mode_skips_pynput_controllers_and_configures_real_user32(mon
     assert len(fake_u32.ChildWindowFromPointEx.argtypes) == 3
     assert len(fake_u32.GetClassNameW.argtypes) == 3
     assert fake_u32.EnumChildWindows.argtypes[1][0] == "WNDENUMPROC"
+
+
+def test_background_mode_closing_window_mid_hold_and_mid_combo_clears_bg_held():
+    backend, user32, _kb, _mouse, _pdi, _sleeps, _literal = make_bg_backend(hwnd=0x1234)
+    user32.windows.update({0x2222, 0x5678})
+    user32.visible.add(0x2222)
+    user32.enabled.add(0x2222)
+    user32.children[0x1234] = [0x2222]
+    user32.classes[0x2222] = "Edit"
+
+    # 1) 單鍵按住中途目標視窗關閉：key_up 拋出已關閉並清除 _bg_held
+    backend.key_down("alt")
+    assert backend._bg_held == {0x12: 0x2222}
+    user32.windows.remove(0x1234)
+    with pytest.raises(RuntimeError, match="已關閉"):
+        backend.key_up("alt")
+    assert backend._bg_held == {}
+
+    # 改綁新視窗後不得殘留 Alt 觸發 WM_SYSKEYDOWN 或把 alt 送到舊子控制項 0x2222
+    backend.set_target_window(_window(0x5678))
+    user32.ops.clear()
+    with pytest.raises(RuntimeError, match="尚未按住"):
+        backend.key_repeat("alt")
+    backend.key_press("a")
+    assert user32.ops[0][:3] == (0x5678, 0x0100, 0x41)
+    assert user32.ops[1][:3] == (0x5678, 0x0101, 0x41)
+    assert not (user32.ops[0][3] & (1 << 30))
+
+    # 2) key_combo 中途目標視窗關閉：即使中途拋錯也必須清空整個 _bg_held（含 Alt）
+    user32.windows.add(0x1234)
+    backend.set_target_window(_window(0x1234))
+    backend._sleep = lambda _s: user32.windows.discard(0x1234)
+    with pytest.raises(RuntimeError, match="已關閉"):
+        backend.key_combo(["alt", "c"])
+    assert backend._bg_held == {}
+
+    # 改綁至 0x5678 後不得殘留 alt/c 狀態
+    backend.set_target_window(_window(0x5678))
+    user32.ops.clear()
+    with pytest.raises(RuntimeError, match="尚未按住"):
+        backend.key_repeat("alt")
+    with pytest.raises(RuntimeError, match="尚未按住"):
+        backend.key_repeat("c")
+    backend.key_press("c")
+    assert user32.ops[0][:3] == (0x5678, 0x0100, 0x43)
+    assert not (user32.ops[0][3] & (1 << 30))
+
+    # 3) PostMessageW 在放開按鍵時失敗，也必須移除該鍵避免卡死在 _bg_held
+    backend.key_down("a")
+    assert 0x41 in backend._bg_held
+    user32.post_result = 0
+    with pytest.raises(RuntimeError, match="無法將按鍵訊息送到目標視窗"):
+        backend.key_up("a")
+    assert 0x41 not in backend._bg_held
+
+
+def test_background_mode_set_target_window_clears_bg_held_only_when_target_changes():
+    backend, user32, _kb, _mouse, _pdi, _sleeps, _literal = make_bg_backend(hwnd=0x1234)
+    user32.windows.update({0x2222, 0x3333, 0x5678})
+    user32.visible.update({0x2222, 0x3333})
+    user32.enabled.update({0x2222, 0x3333})
+    user32.point_children[(0x1234, 20, 20)] = 0x3333
+
+    backend.mouse_click(20, 20)
+    backend.key_down("alt")
+    assert backend._keyboard_hwnd == 0x3333
+    assert backend._bg_held == {0x12: 0x3333}
+
+    # 重新傳入相同 HWND（例如 Player/ChatReply refresh 後重綁）必須保留 _keyboard_hwnd 與 _bg_held
+    backend.set_target_window(_window(0x1234))
+    assert backend._keyboard_hwnd == 0x3333
+    assert backend._bg_held == {0x12: 0x3333}
+    user32.ops.clear()
+    backend.key_repeat("alt")
+    assert user32.ops[0][:3] == (0x3333, 0x0104, 0x12)
+
+    # 切換到不同 HWND 必須清空 _bg_held（不再對新視窗送出 WM_SYSKEYDOWN 或重送舊鍵）
+    backend.set_target_window(_window(0x5678))
+    assert backend._keyboard_hwnd is None
+    assert backend._bg_held == {}
+    with pytest.raises(RuntimeError, match="尚未按住"):
+        backend.key_repeat("alt")
+    user32.ops.clear()
+    backend.key_press("a")
+    assert user32.ops[0][:3] == (0x5678, 0x0100, 0x41)
+
+    # 傳入 None 也必須清空 _bg_held
+    backend.key_down("alt")
+    assert backend._bg_held == {0x12: 0x5678}
+    backend.set_target_window(None)
+    assert backend._keyboard_hwnd is None
+    assert backend._bg_held == {}

@@ -193,6 +193,7 @@ class Win32InputBackend(PynputInputBackend):
         if window is None:
             self._message_hwnd = None
             self._keyboard_hwnd = None
+            self._bg_held.clear()
             return
         native = window.handle
         if hasattr(native, "getHandle"):
@@ -201,9 +202,11 @@ class Win32InputBackend(PynputInputBackend):
             hwnd = int(native)
         except (TypeError, ValueError) as e:
             self._keyboard_hwnd = None
+            self._bg_held.clear()
             raise RuntimeError("無法取得目標視窗的 Windows handle") from e
         if hwnd != self._message_hwnd:
             self._keyboard_hwnd = None
+            self._bg_held.clear()
         self._message_hwnd = hwnd
 
     def _message_key(self, key: str) -> tuple[int, list[int]]:
@@ -260,8 +263,10 @@ class Win32InputBackend(PynputInputBackend):
     def _require_bg_hwnd(self, *, allow_minimized: bool = False) -> int:
         hwnd = self._message_hwnd
         if hwnd is None:
+            self._bg_held.clear()
             raise RuntimeError("背景模式尚未綁定目標視窗")
         if not self._user32.IsWindow(hwnd):
+            self._bg_held.clear()
             raise RuntimeError("目標視窗已關閉")
         if not allow_minimized and self._user32.IsIconic(hwnd):
             raise RuntimeError(
@@ -303,10 +308,9 @@ class Win32InputBackend(PynputInputBackend):
 
     def _post_bg_key(self, vk: int, down: bool) -> None:
         if not down and vk in self._bg_held:
+            target = self._bg_held.pop(vk)
             self._require_bg_hwnd(allow_minimized=True)
-            target = self._bg_held[vk]
             if not self._user32.IsWindow(target):
-                self._bg_held.pop(vk, None)
                 return
         else:
             self._require_bg_hwnd(allow_minimized=False)
@@ -318,8 +322,6 @@ class Win32InputBackend(PynputInputBackend):
         self._bg_post(target, message, vk, lparam, error="無法將按鍵訊息送到目標視窗")
         if down:
             self._bg_held[vk] = target
-        else:
-            self._bg_held.pop(vk, None)
 
     def _bg_type_text(self, text: str) -> None:
         target = self._resolve_keyboard_target()
@@ -489,8 +491,15 @@ class Win32InputBackend(PynputInputBackend):
                 pressed.append(k)
             self._sleep(_COMBO_HOLD)
         finally:
+            first_exc: Exception | None = None
             for k in reversed(pressed):
-                self.key_up(k)
+                try:
+                    self.key_up(k)
+                except Exception as exc:
+                    if first_exc is None:
+                        first_exc = exc
+            if first_exc is not None:
+                raise first_exc
 
     def key_repeat_interval(self, key: str) -> float | None:
         del key
