@@ -7,8 +7,8 @@ import time
 
 import numpy as np
 from keyboard_executor.core.ai.sequence_recognizer import SequenceReading, SequenceSample
-from keyboard_executor.core.geometry import Rect
 from keyboard_executor.core.sequence_input import SequenceRound, TERMINAL
+from keyboard_executor.core.vision import capture_window_region
 from keyboard_executor.core.sequence_input_config import (
     normalize_prompt, SUBMIT_CUTOFF_SEC, CONFIRM_CUTOFF_SEC, TOTAL_TIMEOUT_SEC,
 )
@@ -20,6 +20,17 @@ def geometry(win):
     return win.x, win.y, win.width, win.height
 
 
+def sequence_view_valid(platform, fresh) -> bool:
+    """檢查 VERIFYING 消失判定與恢復腳本時目標視窗畫面是否可信。"""
+    if fresh is None:
+        return False
+    cap = getattr(platform, "screen_capture", None)
+    if (getattr(platform, "background_mode", False)
+            and getattr(cap, "supports_background_window_capture", False)):
+        return not platform.window_manager.is_minimized(fresh)
+    return bool(fresh.is_active)
+
+
 def capture_region(platform, win, region):
     wm, cap = platform.window_manager, platform.screen_capture
     fresh = wm.refresh(win)
@@ -29,13 +40,14 @@ def capture_region(platform, win, region):
         return None
     if fresh.x <= -30000 and fresh.y <= -30000:
         return None  # Windows 最小化哨兵座標：略過本幀，不當作設定錯誤
+    if wm.is_minimized(fresh):
+        return None
     x, y, w, h = region
     if x < 0 or y < 0 or w <= 0 or h <= 0 or x+w > fresh.width or y+h > fresh.height:
         raise ValueError("圖片順序輸入區域超出視窗，請重新框選")
-    scale = cap.scale_factor()
-    image = cap.capture(Rect(round((fresh.x+x)*scale), round((fresh.y+y)*scale), round(w*scale), round(h*scale)))
+    image = capture_window_region(cap, fresh, region)
     after = wm.refresh(win)
-    if after is None or geometry(after) != geometry(fresh):
+    if after is None or wm.is_minimized(after) or geometry(after) != geometry(fresh):
         return None
     if not isinstance(image, np.ndarray) or image.size == 0:
         raise ValueError("圖片順序輸入擷取失敗")
@@ -91,6 +103,9 @@ class SequenceWatcher:
                 self._progress({"kind": "notify", "message": message})
             except Exception:
                 logger.exception("圖片順序輸入日誌回呼失敗")
+
+    def _view_valid(self, fresh) -> bool:
+        return sequence_view_valid(self._platform, fresh)
 
     def _aborted(self, generation=None):
         return (self._closed.is_set() or self._stop.is_set()
@@ -241,9 +256,9 @@ class SequenceWatcher:
             present = normalize_prompt(self._config.prompt_text) in normalize_prompt("".join(b.text for b in boxes))
             fresh = self._platform.window_manager.refresh(self._window)
             frame_valid = fresh is not None and geometry(fresh) == geo
-            # 確認後的消失判定只信任前景畫面：背景或被遮擋時
-            # mss 取到的不是遊戲像素，不能當作提示已消失。
-            foreground = fresh is not None and fresh.is_active
+            # 確認後的消失判定只信任前景畫面（或支援視窗截圖且未最小化的背景畫面）：
+            # 否則 mss 取到的不是遊戲像素，不能當作提示已消失。
+            view_valid = self._view_valid(fresh)
             with self._lock:
                 if self._aborted(generation):
                     return
@@ -266,7 +281,7 @@ class SequenceWatcher:
                 elif self._round:
                     r = self._round
                     if r.phase == "VERIFYING":
-                        r.observe_absence(stamp, self._clock(), valid=foreground, absent=not present)
+                        r.observe_absence(stamp, self._clock(), valid=view_valid, absent=not present)
                     elif r.phase in {"COLLECTING", "READY", "SUBMITTING"} and not present:
                         r.fail("確認前提示消失，停止後續輸入")
             if triggered:
@@ -356,7 +371,7 @@ class SequenceWatcher:
                 if snap.phase != "SUCCEEDED":
                     return False
                 fresh = self._platform.window_manager.refresh(self._window)
-                if (self._aborted() or fresh is None or not fresh.is_active
+                if (self._aborted() or not self._view_valid(fresh)
                         or geometry(fresh) != snap.window_geometry or self._clock() >= snap.deadline):
                     self.fail("接續腳本前視窗失效或超時，已停止")
                     return False
@@ -374,7 +389,7 @@ class SequenceWatcher:
         # Progress callbacks may block or switch focus. Check after all callbacks
         # and before returning input ownership to Player.
         fresh = self._platform.window_manager.refresh(self._window)
-        if (self._aborted() or fresh is None or not fresh.is_active
+        if (self._aborted() or not self._view_valid(fresh)
                 or geometry(fresh) != expected or self._clock() >= deadline):
             self.fail("接續腳本前視窗失效或超時，已停止")
             return

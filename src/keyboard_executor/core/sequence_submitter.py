@@ -10,14 +10,27 @@ class SequenceSubmitter:
         self._stop, self._clock = stop_event, clock
         self._target_provider = target_provider
 
+    def _is_background(self) -> bool:
+        return bool(getattr(self._platform, "background_mode", False))
+
+    def _window_ready(self, fresh) -> bool:
+        if fresh is None:
+            return False
+        if self._is_background():
+            return not self._platform.window_manager.is_minimized(fresh)
+        return bool(fresh.is_active)
+
     def _check(self, win, rid, expected_geometry):
         snap = self._watcher.snapshot()
         if (self._stop.is_set() or snap.round_id != rid or snap.phase != "SUBMITTING"
                 or self._clock() >= snap.confirm_deadline):
             raise RuntimeError("操作已停止或超過 20 秒確認期限")
         fresh = self._platform.window_manager.refresh(win)
-        if fresh is None or not fresh.is_active or geometry(fresh) != expected_geometry:
-            raise RuntimeError("目標視窗已移動、關閉或失去焦點")
+        if fresh is None or not self._window_ready(fresh) or geometry(fresh) != expected_geometry:
+            raise RuntimeError(
+                "目標視窗已移動、關閉或最小化" if self._is_background()
+                else "目標視窗已移動、關閉或失去焦點"
+            )
         # OCR may invalidate the round while the native query blocks, before
         # the supervisor has propagated that failure to stop_event.
         after = self._watcher.snapshot()
@@ -38,7 +51,10 @@ class SequenceSubmitter:
             fresh = self._platform.window_manager.refresh(win)
             if fresh is None:
                 raise RuntimeError("目標視窗已關閉")
-            if not fresh.is_active:
+            if self._is_background():
+                if not self._window_ready(fresh):
+                    raise RuntimeError("目標視窗已最小化，無法執行背景輸入")
+            elif not fresh.is_active:
                 # 背景偵測到的回合：輸入前先把目標視窗切回前景。
                 if not self._platform.window_manager.activate(fresh):
                     raise RuntimeError("無法將目標視窗切回前景，未輸入")

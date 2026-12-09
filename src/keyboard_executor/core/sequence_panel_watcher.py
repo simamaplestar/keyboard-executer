@@ -27,7 +27,9 @@ class _ImageGroup:
         self.digit_votes = {}    # AI 後援：digit -> 票數
         self.blocked = False     # 編號與其他群組衝突，永不解析
 from keyboard_executor.core.sequence_prompt import classify_sequence_prompt
-from keyboard_executor.core.sequence_watcher import SequenceSnapshot, capture_region, geometry
+from keyboard_executor.core.sequence_watcher import (
+    SequenceSnapshot, capture_region, geometry, sequence_view_valid,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +64,9 @@ class PanelWatcher:
 
     def _spawn(self, name, job):
         threading.Thread(target=job, name=name, daemon=True).start()
+
+    def _view_valid(self, fresh) -> bool:
+        return sequence_view_valid(self._platform, fresh)
 
     def _aborted(self, generation=None):
         return (self._closed.is_set() or self._stop.is_set()
@@ -284,7 +289,7 @@ class PanelWatcher:
             fresh = self._platform.window_manager.refresh(self._window)
             valid = fresh is not None and geometry(fresh) == frame.window_geometry
             # 消失判定只信任前景畫面（同 SequenceWatcher 的 VERIFYING 規則）。
-            foreground = fresh is not None and fresh.is_active
+            view_valid = self._view_valid(fresh)
             with self._lock:
                 if self._aborted(generation):
                     return
@@ -301,7 +306,7 @@ class PanelWatcher:
                     self.requested.set()
                     triggered = self._round_serial
                 if self._round:
-                    if self._round.base.phase == 'VERIFYING' and not foreground:
+                    if self._round.base.phase == 'VERIFYING' and not view_valid:
                         state = 'unknown'
                     self._round.observe_prompt(frame, state, self._clock())
                     if (state == 'present' and self._round.base.phase in {'COLLECTING', 'READY', 'SUBMITTING'}):
@@ -512,8 +517,8 @@ class PanelWatcher:
 
     def _can_resume(self):
         fresh = self._platform.window_manager.refresh(self._window)
-        return (not self._aborted() and self._round is not None and fresh is not None
-                and fresh.is_active and geometry(fresh) == self._round.geometry
+        return (not self._aborted() and self._round is not None
+                and self._view_valid(fresh) and geometry(fresh) == self._round.geometry
                 and self._clock() < self._round.base.deadline)
 
     def wait_complete(self, round_id):

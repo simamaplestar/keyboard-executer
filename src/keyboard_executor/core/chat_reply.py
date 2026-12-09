@@ -21,9 +21,8 @@ import numpy as np
 
 from keyboard_executor.core.ai.provider import AiAborted
 from keyboard_executor.core.chat_observer import ChatObserver
-from keyboard_executor.core.geometry import Rect
 from keyboard_executor.core.player import TAP_HOLD_MS
-from keyboard_executor.core.vision import encode_png
+from keyboard_executor.core.vision import capture_window_region, encode_png
 from keyboard_executor.platforms.base import MouseButton
 
 logger = logging.getLogger(__name__)
@@ -397,17 +396,28 @@ class ChatReplySession:
                 if ((message.channel == "map" and self._config.reply_map)
                     or (message.channel == "whisper" and self._config.reply_whisper))]
 
+    def _is_background(self) -> bool:
+        return bool(getattr(self._platform, "background_mode", False))
+
+    def _window_ready(self, win) -> bool:
+        if win is None:
+            return False
+        if self._is_background():
+            return not self._platform.window_manager.is_minimized(win)
+        return bool(win.is_active)
+
     def _activate_for_chat(self, win):
         if self._aborted():
             raise AiAborted()
-        if not self._foreground_only:
+        if not self._foreground_only and not self._is_background():
             return self._platform.window_manager.activate(win)
-        # During priority monitoring chat must never restore/force focus. This
-        # avoids non-cancellable native activation retries after a takeover.
+        # During priority monitoring or background execution chat must never
+        # restore/force focus. This avoids non-cancellable native activation
+        # retries after a takeover and preserves background focus.
         fresh = self._platform.window_manager.refresh(win)
         if self._aborted():
             raise AiAborted()
-        return fresh is not None and fresh.is_active
+        return self._window_ready(fresh)
 
     def _restore_window(self, win):
         if self._aborted():
@@ -607,7 +617,7 @@ class ChatReplySession:
             if self._aborted():
                 raise AiAborted()
             current = self._platform.window_manager.refresh(win)
-            if (current is None or not current.is_active
+            if (current is None or not self._window_ready(current)
                     or (current.x, current.y, current.width, current.height) != expected):
                 raise RuntimeError("目標視窗改變, 無法確認聊天輸入框是否送出")
         check()
@@ -680,7 +690,7 @@ class ChatReplySession:
         if self._aborted():
             raise AiAborted()
         current = self._platform.window_manager.refresh(win)
-        if (current is None or not current.is_active
+        if (current is None or not self._window_ready(current)
                 or (current.x, current.y, current.width, current.height)
                 != (win.x, win.y, win.width, win.height)):
             raise RuntimeError('目標視窗改變, 未移動聊天游標')
@@ -725,7 +735,7 @@ class ChatReplySession:
                 fresh = self._platform.window_manager.refresh(win)
                 if self._aborted():
                     raise AiAborted()
-                if (fresh is None or not fresh.is_active
+                if (fresh is None or not self._window_ready(fresh)
                         or (fresh.x, fresh.y, fresh.width, fresh.height) != expected):
                     raise RuntimeError('確認密語對象期間視窗改變, 未輸入名稱')
                 changed = None
@@ -939,9 +949,12 @@ class ChatReplySession:
             if frame is None:
                 if self._aborted():
                     raise AiAborted()
-                raise RuntimeError("無法確認聊天頻道, 請保持目標視窗在前景")
+                raise RuntimeError(
+                    "無法確認聊天頻道, 請保持目標視窗未最小化" if self._is_background()
+                    else "無法確認聊天頻道, 請保持目標視窗在前景"
+                )
             after = self._platform.window_manager.refresh(win)
-            if (before is None or after is None or not after.is_active
+            if (before is None or after is None or not self._window_ready(after)
                     or (before.x, before.y, before.width, before.height)
                     != (after.x, after.y, after.width, after.height)):
                 raise RuntimeError("辨識期間目標視窗改變, 未採用過時的頻道結果")
@@ -1047,17 +1060,16 @@ class ChatReplySession:
         fresh = self._platform.window_manager.refresh(win)
         if fresh is None:
             raise RuntimeError("目標視窗已關閉")
-        # 背景辨識不切換焦點，也不能把覆蓋在遊戲上的其他 App 當成對話。
-        if not fresh.is_active:
+        # 前景辨識不切換焦點，也不能把覆蓋在遊戲上的其他 App 當成對話；
+        # 背景模式則只檢查未最小化並透過視窗直接擷取。
+        if not self._window_ready(fresh):
             return None
         x, y, w, h = region if region is not None else self._config.region
         if x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > fresh.width or y + h > fresh.height:
             raise RuntimeError("聊天區域超出目標視窗，請重新框選")
-        scale = cap.scale_factor()
-        image = cap.capture(Rect(round((fresh.x + x) * scale), round((fresh.y + y) * scale),
-                                 round(w * scale), round(h * scale)))
+        image = capture_window_region(cap, fresh, (x, y, w, h))
         after = self._platform.window_manager.refresh(win)
-        if (after is None or not after.is_active
+        if (after is None or not self._window_ready(after)
                 or (after.x, after.y, after.width, after.height)
                 != (fresh.x, fresh.y, fresh.width, fresh.height)):
             return None
@@ -1276,7 +1288,7 @@ class ChatReplySession:
                     if self._aborted():
                         raise AiAborted()
                     current = self._platform.window_manager.refresh(win)
-                    if (current is None or not current.is_active
+                    if (current is None or not self._window_ready(current)
                             or (current.x, current.y, current.width, current.height)
                             != (fresh.x, fresh.y, fresh.width, fresh.height)):
                         raise RuntimeError("點擊前目標視窗已改變, 未切換聊天頻道")
