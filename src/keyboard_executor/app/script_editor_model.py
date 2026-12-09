@@ -73,7 +73,7 @@ class ScriptEditorModel:
         obj._target_window = {"title_pattern": None, "app_name": None}
         obj._settings = {"speed": 1.0, "repeat": 1, "humanize_jitter_pct": 0,
                          "game_input_mode": True, "window_message_mode": False,
-                         "scan_pulse_mode": False,
+                         "scan_pulse_mode": False, "background_mode": False,
                          "window_retry": 0,
                          "window_retry_interval_ms": 1000, "hotkey": ""}
         obj._actions = []
@@ -109,9 +109,12 @@ class ScriptEditorModel:
         if on:
             self._settings["window_message_mode"] = False
             self._settings["scan_pulse_mode"] = False
+            self._settings["background_mode"] = False
 
     @property
     def input_mode(self) -> str:
+        if bool(self._settings.get("background_mode", False)):
+            return "background"
         if bool(self._settings.get("window_message_mode", False)):
             return "window_message"
         if bool(self._settings.get("scan_pulse_mode", False)):
@@ -119,11 +122,12 @@ class ScriptEditorModel:
         return "game" if self.game_input_mode else "normal"
 
     def set_input_mode(self, mode: str) -> None:
-        if mode not in {"normal", "game", "window_message", "scan_pulse"}:
+        if mode not in {"normal", "game", "window_message", "scan_pulse", "background"}:
             raise ValueError(f"未知的輸入模式: {mode}")
         self._settings["game_input_mode"] = mode == "game"
         self._settings["window_message_mode"] = mode == "window_message"
         self._settings["scan_pulse_mode"] = mode == "scan_pulse"
+        self._settings["background_mode"] = mode == "background"
 
     @property
     def hotkey(self) -> str:

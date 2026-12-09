@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import inspect
 import re
 import sys
 import threading
@@ -161,10 +162,28 @@ def run_record(platform, storage, hook, ask=input, echo=print,
     return 0
 
 
+def _accepts_kwarg(fn, name: str) -> bool:
+    """判斷可呼叫物件是否接受指定具名關鍵字參數（含 **kwargs）。"""
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (ValueError, TypeError):
+        return False
+    return any(
+        p.kind is inspect.Parameter.VAR_KEYWORD
+        or (p.name == name and p.kind in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        ))
+        for p in params
+    )
+
+
 def _start_play_guard(player: Player) -> SessionGuard | None:
     """best-effort 啟動 F10/左上角緊急停止；失敗（如缺輸入監控權限）不阻斷回放。"""
+    bg = bool(getattr(getattr(player, "_platform", None), "background_mode", False))
     try:
-        guard = SessionGuard(PynputInputHook(), player.stop_event)
+        guard = SessionGuard(PynputInputHook(), player.stop_event,
+                             corner_failsafe=not bg)
         guard.start()
         return guard
     except Exception:
@@ -186,7 +205,8 @@ def _start_watch_guard(stop_event: threading.Event,
 
 
 def run_watch(platform, rule_storage, script_storage, templates, echo=print,
-              engine_factory=RuleEngine, rules=None, stop_event=None) -> int:
+              engine_factory=RuleEngine, rules=None, stop_event=None,
+              platform_factory=None) -> int:
     """監看流程（元件全注入，供單元測試）。回傳 exit code。
 
     stop_event 由呼叫端注入時（真實 CLI 路徑，見 main），供外部 SessionGuard
@@ -210,10 +230,16 @@ def run_watch(platform, rule_storage, script_storage, templates, echo=print,
     def cli_notifier(message, *, image_png=None):
         echo(message)   # CLI 無 Discord 扇出，忽略截圖（截圖只用於 Discord 通知）
 
-    engine = engine_factory(platform, storage=script_storage,
-                            templates=templates, notifier=cli_notifier,
-                            player_factory=player_factory_with_stop,
-                            stop_event=stop_event)
+    engine_kwargs = dict(
+        storage=script_storage,
+        templates=templates,
+        notifier=cli_notifier,
+        player_factory=player_factory_with_stop,
+        stop_event=stop_event,
+    )
+    if platform_factory is not None and _accepts_kwarg(engine_factory, "platform_factory"):
+        engine_kwargs["platform_factory"] = platform_factory
+    engine = engine_factory(platform, **engine_kwargs)
 
     try:
         engine.run(rules)
@@ -258,9 +284,12 @@ def main(argv: list[str] | None = None, *,
         stop_event = threading.Event()
         guard = watch_guard_starter(stop_event, hook_factory)
         try:
+            watch_kwargs = {"stop_event": stop_event}
+            if _accepts_kwarg(run_watch_fn, "platform_factory"):
+                watch_kwargs["platform_factory"] = get_platform
             return run_watch_fn(platform, RuleStorage(data_dir), storage,
                                 TemplateStore(data_dir).load_template,
-                                stop_event=stop_event)
+                                **watch_kwargs)
         finally:
             if guard is not None:
                 try:
@@ -280,12 +309,16 @@ def main(argv: list[str] | None = None, *,
     platform = get_platform(
         game_input_mode=script.settings.game_input_mode,
         window_message_mode=script.settings.window_message_mode,
-        scan_pulse_mode=script.settings.scan_pulse_mode)
+        scan_pulse_mode=script.settings.scan_pulse_mode,
+        background_mode=script.settings.background_mode)
     data_dir = data_root
     player = player_factory(platform, storage=storage,
                             templates=TemplateStore(data_dir).load_template)
     guard = guard_starter(player)
-    print(f"開始回放：{script.name}（F10 或滑鼠甩到螢幕左上角可緊急停止；Ctrl+C 亦可）")
+    if script.settings.background_mode:
+        print(f"開始回放：{script.name}（背景模式已停用滑鼠左上角停止，請使用 F10 或 Ctrl+C 停止）")
+    else:
+        print(f"開始回放：{script.name}（F10 或滑鼠甩到螢幕左上角可緊急停止；Ctrl+C 亦可）")
     try:
         result = player.play(script)
     except KeyboardInterrupt:

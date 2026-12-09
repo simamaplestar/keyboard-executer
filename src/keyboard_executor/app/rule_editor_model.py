@@ -50,6 +50,7 @@ class RuleEditorModel:
         self.script_name = ""
         self.message = ""
         self.attach_screenshot = False
+        self.background_capture = False
         self.enabled = True
 
     @classmethod
@@ -83,6 +84,7 @@ class RuleEditorModel:
             elif t.type == "run_script":
                 model.script_name = t.script_name or ""
         model.attach_screenshot = rule.attach_screenshot
+        model.background_capture = rule.background_capture
         model.absent = rule.condition.absent
         model.enabled = rule.enabled
         return model
@@ -124,6 +126,7 @@ class RuleEditorModel:
             triggers.append({"type": "stop_all"})
         data["triggers"] = triggers      # 空清單 → rule_from_dict 拒絕（存檔會顯示錯誤）
         data["attach_screenshot"] = self.attach_screenshot
+        data["background_capture"] = self.background_capture
         return data
 
     def to_rule(self) -> Rule:

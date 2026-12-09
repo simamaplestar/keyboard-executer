@@ -213,21 +213,21 @@ def test_game_input_mode_passed_to_get_platform(tmp_path):
     controller, _, _, captured = make_controller(tmp_path, game_mode=True)
     controller.build_job("甲")(lambda r: None)
     assert captured == {"game_input_mode": True, "window_message_mode": False,
-                        "scan_pulse_mode": False}
+                        "scan_pulse_mode": False, "background_mode": False}
 
 
 def test_window_message_mode_passed_to_get_platform(tmp_path):
     controller, _, _, captured = make_controller(tmp_path, window_message_mode=True)
     controller.build_job("甲")(lambda r: None)
     assert captured == {"game_input_mode": False, "window_message_mode": True,
-                        "scan_pulse_mode": False}
+                        "scan_pulse_mode": False, "background_mode": False}
 
 
 def test_scan_pulse_mode_passed_to_get_platform(tmp_path):
     controller, _, _, captured = make_controller(tmp_path, scan_pulse_mode=True)
     controller.build_job("甲")(lambda r: None)
     assert captured == {"game_input_mode": False, "window_message_mode": False,
-                        "scan_pulse_mode": True}
+                        "scan_pulse_mode": True, "background_mode": False}
 
 
 def test_guard_best_effort_started_stopped_and_failure_ignored(tmp_path, caplog):

@@ -9,6 +9,7 @@ on_error 全轉為 progress 記錄（kind=fire/notify/error）供 GUI 日誌。
 來自 GUI 設定），cli 無此設定來源故不扇出。"""
 from __future__ import annotations
 
+import inspect
 import threading
 
 from keyboard_executor.core.discord_notify import make_notifier
@@ -16,6 +17,22 @@ from keyboard_executor.core.models import ScriptValidationError
 from keyboard_executor.core.player import Player
 from keyboard_executor.core.rule_engine import RuleEngine
 from keyboard_executor.platforms.factory import get_platform
+
+
+def _accepts_kwarg(fn, name: str) -> bool:
+    """判斷可呼叫物件是否接受指定具名關鍵字參數（含 **kwargs）。"""
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (ValueError, TypeError):
+        return False
+    return any(
+        p.kind is inspect.Parameter.VAR_KEYWORD
+        or (p.name == name and p.kind in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        ))
+        for p in params
+    )
 
 
 class WatchController:
@@ -52,8 +69,9 @@ class WatchController:
             def base_notifier(message):
                 progress({"kind": "notify", "message": message})
 
-            engine = self._engine_factory(
-                platform, storage=self._script_storage, templates=self._templates,
+            engine_kwargs = dict(
+                storage=self._script_storage,
+                templates=self._templates,
                 notifier=self._notifier_factory(base_notifier,
                                                 self._discord_webhook_url),
                 on_fire=lambda name, ttype: progress(
@@ -62,7 +80,12 @@ class WatchController:
                     {"kind": "error", "message": f"規則「{name}」：{message}"}),
                 on_fire_done=lambda name: progress({"kind": "fire_done", "rule": name}),
                 player_factory=player_factory_with_stop,
-                stop_event=stop_event, on_stop_all=self._on_stop_all)
+                stop_event=stop_event,
+                on_stop_all=self._on_stop_all,
+            )
+            if _accepts_kwarg(self._engine_factory, "platform_factory"):
+                engine_kwargs["platform_factory"] = self._get_platform
+            engine = self._engine_factory(platform, **engine_kwargs)
             engine.run(rules)
             return f"已停止監看（{len(rules)} 條規則）"
         return job

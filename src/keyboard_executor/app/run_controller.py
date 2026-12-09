@@ -54,9 +54,11 @@ class RunController:
             platform = self._get_platform(
                 game_input_mode=script.settings.game_input_mode,
                 window_message_mode=script.settings.window_message_mode,
-                scan_pulse_mode=script.settings.scan_pulse_mode)
+                scan_pulse_mode=script.settings.scan_pulse_mode,
+                background_mode=script.settings.background_mode)
             extra = {}
-            guard = self._start_guard(stop_event)
+            guard = self._start_guard(
+                stop_event, background_mode=script.settings.background_mode)
             try:
                 if sequence_enabled:
                     extra["on_action_boundary"] = self._sequence_factory(script, platform, stop_event, progress)
@@ -92,15 +94,21 @@ class RunController:
         self._get_platform = get_platform
         self._corner_failsafe = corner_failsafe
 
-    def _start_guard(self, stop_event):
+    def _start_guard(self, stop_event, *, background_mode: bool = False):
         """best-effort 緊急停止（鏡射 cli._start_play_guard）。"""
+        effective_corner = False if background_mode else self._corner_failsafe
         try:
             guard = self._guard_factory(self._hook_factory(), stop_event,
                                         stop_key=self._stop_key,
-                                        corner_failsafe=self._corner_failsafe)
+                                        corner_failsafe=effective_corner)
             guard.start()
-            logger.info("緊急停止已啟用：熱鍵 %s，或滑鼠甩到螢幕左上角",
-                        self._stop_key.upper())
+            if background_mode:
+                logger.info(
+                    "緊急停止已啟用：熱鍵 %s（背景模式已停用滑鼠左上角停止，避免前景操作誤觸）",
+                    self._stop_key.upper())
+            else:
+                logger.info("緊急停止已啟用：熱鍵 %s，或滑鼠甩到螢幕左上角",
+                            self._stop_key.upper())
             return guard
         except Exception:
             logger.warning("緊急停止熱鍵無法啟用（仍可用停止按鈕）", exc_info=True)

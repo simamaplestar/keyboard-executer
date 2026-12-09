@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import colorsys
 import re
+import sys
 
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -42,7 +43,8 @@ def _fill_choice(combo, values, current):
 class RuleEditorDialog(QDialog):
     def __init__(self, model, rule_storage, template_store=None, parent=None,
                  get_platform=None, capture_factory=None,
-                 window_lister=None, script_names=None):
+                 window_lister=None, script_names=None,
+                 platform_name: str | None = None):
         super().__init__(parent)
         self._model = model
         self._storage = rule_storage
@@ -169,6 +171,14 @@ class RuleEditorDialog(QDialog):
         self.attach_screenshot_check.setChecked(model.attach_screenshot)
         layout.addRow("", self.attach_screenshot_check)
 
+        self.background_capture_check = QCheckBox(
+            "背景視窗截圖（視窗被蓋住時仍可監看；不可最小化）")
+        self.background_capture_check.setChecked(model.background_capture)
+        layout.addRow("", self.background_capture_check)
+        self._is_darwin = (platform_name or sys.platform) == "darwin"
+        if self._is_darwin:
+            layout.setRowVisible(self.background_capture_check, False)
+
         self.enabled_check = QCheckBox("啟用")
         self.enabled_check.setChecked(model.enabled)
         layout.addRow("", self.enabled_check)
@@ -280,6 +290,9 @@ class RuleEditorDialog(QDialog):
         m.script_name = self.script_edit.currentText()
         m.message = self.message_edit.text()
         m.attach_screenshot = self.attach_screenshot_check.isChecked()
+        m.background_capture = (
+            False if self._is_darwin else self.background_capture_check.isChecked()
+        )
         m.enabled = self.enabled_check.isChecked()
 
     def _on_save(self) -> None:

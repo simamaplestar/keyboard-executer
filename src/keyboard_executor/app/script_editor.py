@@ -1237,10 +1237,14 @@ class ScriptEditorDialog(QDialog):
             self.input_mode_combo.addItem(
                 "掃描碼脈衝模式（方向鍵每約 30ms 重新觸發）",
                 "scan_pulse")
+            self.input_mode_combo.addItem(
+                "背景模式（視窗訊息＋背景截圖；不可最小化）",
+                "background")
             self.input_mode_combo.setToolTip(
                 "前景訊息相容模式只在目標視窗位於前景時送出鍵盤訊息；"
-                "掃描碼脈衝模式會把長按拆成反覆按下/放開；"
-                "用於一般、遊戲與前景訊息模式仍收不到部分方向鍵時。")
+                "掃描碼脈衝模式會把長按拆成反覆按下/放開，用於一般、遊戲與前景訊息模式仍收不到部分方向鍵時；"
+                "背景模式透過視窗訊息與背景視窗截圖在背景執行，目標視窗可被其他視窗蓋住但不可最小化，"
+                "且需目標程式接受標準背景訊息與擷取（執行時會自動停用滑鼠左上角緊急停止）。")
         self.input_mode_combo.setCurrentIndex(
             max(0, self.input_mode_combo.findData(model.input_mode)))
         input_row.addWidget(self.input_mode_combo, 1)
