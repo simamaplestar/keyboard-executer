@@ -597,6 +597,7 @@ class ScriptSettings:
     game_input_mode: bool = True
     window_message_mode: bool = False
     scan_pulse_mode: bool = False
+    background_mode: bool = False
     window_retry: int = 0
     window_retry_interval_ms: int = 1000
     hotkey: str = ""
@@ -640,7 +641,7 @@ def _validate_settings(data: Any) -> ScriptSettings:
     if not isinstance(data, dict):
         _err("settings 必須是 JSON 物件")
     allowed = {"speed", "repeat", "humanize_jitter_pct", "game_input_mode",
-               "window_message_mode", "scan_pulse_mode",
+               "window_message_mode", "scan_pulse_mode", "background_mode",
                "window_retry", "window_retry_interval_ms", "hotkey", "chat_reply", "sequence_input",
                "timed_keys"}
     _check_no_extra(data, "settings", allowed)
@@ -660,14 +661,17 @@ def _validate_settings(data: Any) -> ScriptSettings:
     scan_pulse = data.get("scan_pulse_mode", defaults.scan_pulse_mode)
     if not isinstance(scan_pulse, bool):
         _err("settings.scan_pulse_mode 必須是布林值")
+    background = data.get("background_mode", defaults.background_mode)
+    if not isinstance(background, bool):
+        _err("settings.background_mode 必須是布林值")
     # 手寫 JSON 只指定任一相容模式=true 時，自動關閉預設為 true 的 game mode；
-    # 序列化仍寫出三個旗標。明確同時開啟多個模式則拒絕，避免語意不確定。
-    non_game_mode = window_message or scan_pulse
+    # 序列化仍寫出模式旗標。明確同時開啟多個模式則拒絕，避免語意不確定。
+    non_game_mode = window_message or scan_pulse or background
     game_default = False if non_game_mode and "game_input_mode" not in data else defaults.game_input_mode
     game = data.get("game_input_mode", game_default)
     if not isinstance(game, bool):
         _err("settings.game_input_mode 必須是布林值")
-    if sum((game, window_message, scan_pulse)) > 1:
+    if sum((game, window_message, scan_pulse, background)) > 1:
         _err("settings 的鍵盤輸入模式不能同時啟用")
     retry = data.get("window_retry", defaults.window_retry)
     if not isinstance(retry, int) or isinstance(retry, bool) or retry < 0:
@@ -689,7 +693,7 @@ def _validate_settings(data: Any) -> ScriptSettings:
     timed = tuple(timed_key_from_dict(item, i) for i, item in enumerate(raw_timed))
     return ScriptSettings(timed_keys=timed, speed=float(speed), repeat=repeat, humanize_jitter_pct=jitter,
                           game_input_mode=game, window_message_mode=window_message,
-                          scan_pulse_mode=scan_pulse,
+                          scan_pulse_mode=scan_pulse, background_mode=background,
                           window_retry=retry,
                           window_retry_interval_ms=interval, hotkey=hotkey,
                           sequence_input=(sequence_config_from_dict(data["sequence_input"])
@@ -727,6 +731,7 @@ def script_to_dict(script: Script) -> dict:
                      "game_input_mode": s.game_input_mode,
                      "window_message_mode": s.window_message_mode,
                      "scan_pulse_mode": s.scan_pulse_mode,
+                     "background_mode": s.background_mode,
                      "window_retry": s.window_retry,
                      "window_retry_interval_ms": s.window_retry_interval_ms,
                      "hotkey": s.hotkey,
@@ -777,6 +782,7 @@ class Rule:
     cooldown_sec: float = 60.0
     enabled: bool = True
     attach_screenshot: bool = False
+    background_capture: bool = False
 
     @property
     def trigger(self) -> RuleTrigger:
@@ -857,7 +863,8 @@ def rule_from_dict(data: Any) -> Rule:
         _err("規則必須是 JSON 物件")
     _check_no_extra(data, "規則", {"name", "target_window", "region", "condition",
                                    "interval_sec", "cooldown_sec", "trigger",
-                                   "triggers", "enabled", "attach_screenshot"})
+                                   "triggers", "enabled", "attach_screenshot",
+                                   "background_capture"})
     name = data.get("name")
     if not isinstance(name, str) or not name.strip() or "/" in name or "\\" in name:
         _err("規則欄位 name 必須是非空字串且不含路徑分隔字元")
@@ -885,9 +892,12 @@ def rule_from_dict(data: Any) -> Rule:
     attach_screenshot = data.get("attach_screenshot", False)
     if not isinstance(attach_screenshot, bool):
         _err("規則欄位 attach_screenshot 必須是布林值")
+    background_capture = data.get("background_capture", False)
+    if not isinstance(background_capture, bool):
+        _err("規則欄位 background_capture 必須是布林值")
     return Rule(name=name, target_window=target, condition=condition, triggers=triggers,
                 region=region, interval_sec=interval, cooldown_sec=cooldown, enabled=enabled,
-                attach_screenshot=attach_screenshot)
+                attach_screenshot=attach_screenshot, background_capture=background_capture)
 
 
 def rule_to_dict(rule: Rule) -> dict:
@@ -913,6 +923,7 @@ def rule_to_dict(rule: Rule) -> dict:
         "cooldown_sec": rule.cooldown_sec,
         "enabled": rule.enabled,
         "attach_screenshot": rule.attach_screenshot,
+        "background_capture": rule.background_capture,
     }
 
 

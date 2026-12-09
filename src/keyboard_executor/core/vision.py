@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from keyboard_executor.core.color_math import hue_ranges
+from keyboard_executor.platforms.base import window_capture_rect
 
 
 @dataclass(frozen=True)
@@ -99,3 +100,10 @@ def encode_png(image_bgr: np.ndarray) -> bytes:
     if not ok:
         raise ValueError("PNG 編碼失敗")
     return buf.tobytes()
+
+
+def capture_window_region(cap, window, region=None):
+    """擷取目標視窗（或其中相對 region）；優先使用 capture_window，否則換算實體像素呼叫 capture。"""
+    if callable(getattr(cap, "capture_window", None)):
+        return cap.capture_window(window, region)
+    return cap.capture(window_capture_rect(window, region, cap.scale_factor()))

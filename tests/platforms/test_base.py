@@ -82,3 +82,32 @@ def test_fake_screen_capture_records_region_and_returns_image():
     assert out is img
     assert cap.captures == [Rect(10, 20, 8, 6)]
     assert cap.scale_factor() == 2.0
+
+
+def test_platform_base_background_defaults_and_capture_window_delegates():
+    import numpy as np
+    from keyboard_executor.core.geometry import Rect
+    from tests.fakes import FakeScreenCapture
+
+    win = make_window()
+    assert FakeInputBackend().requires_foreground is True
+    assert FakeWindowManager([win]).is_minimized(win) is False
+
+    img = np.zeros((6, 8, 3), dtype=np.uint8)
+    cap = FakeScreenCapture(image=img, scale=2.0)
+    assert cap.supports_background_window_capture is False
+    out = cap.capture_window(win, [5, 6, 30, 40])
+    assert out is img
+    assert cap.captures == [Rect(30, 52, 60, 80)]
+
+    out_full = cap.capture_window(win)
+    assert out_full is img
+    assert cap.captures[-1] == Rect(20, 40, 1600, 1200)
+    assert cap.window_captures == [(win, [5, 6, 30, 40]), (win, None)]
+
+    wm = FakeWindowManager([win])
+    wm.minimized.add(win)
+    assert wm.is_minimized(win) is True
+
+    bg_cap = FakeScreenCapture(image=img, supports_bg=True)
+    assert bg_cap.supports_background_window_capture is True

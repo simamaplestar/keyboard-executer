@@ -67,6 +67,7 @@ class FakeWindowManager(WindowManager):
         self.windows = list(windows)
         self.activated: list[WindowInfo] = []
         self.activate_result = True
+        self.minimized: set = set()
 
     def list_all(self) -> list[WindowInfo]:
         return list(self.windows)
@@ -93,6 +94,9 @@ class FakeWindowManager(WindowManager):
     def is_alive(self, window: WindowInfo) -> bool:
         return window in self.windows
 
+    def is_minimized(self, window: WindowInfo) -> bool:
+        return window in self.minimized or window.handle in self.minimized
+
 
 class FakeInputHook(InputHook):
     """測試用輸入監聽：不開真實 listener，由測試以 push() 注入事件。"""
@@ -117,14 +121,28 @@ class FakeInputHook(InputHook):
 class FakeScreenCapture(ScreenCapture):
     """測試用截圖：capture 記錄請求的 region、回傳注入影像；scale_factor 回傳注入值。"""
 
-    def __init__(self, image=None, scale: float = 1.0) -> None:
+    def __init__(self, image=None, scale: float = 1.0, supports_bg: bool = False) -> None:
         self.image = image if image is not None else np.zeros((1, 1, 3), dtype=np.uint8)
         self._scale = scale
+        self._supports_bg = supports_bg
         self.captures: list[Rect] = []
+        self.window_captures: list[tuple[WindowInfo, object]] = []
+
+    @property
+    def supports_background_window_capture(self) -> bool:
+        return self._supports_bg
 
     def capture(self, region: Rect):
         self.captures.append(region)
         return self.image
+
+    def capture_window(
+        self,
+        window: WindowInfo,
+        region: tuple[int, int, int, int] | list[int] | None = None,
+    ):
+        self.window_captures.append((window, region))
+        return super().capture_window(window, region)
 
     def scale_factor(self) -> float:
         return self._scale

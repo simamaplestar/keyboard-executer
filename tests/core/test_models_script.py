@@ -91,6 +91,7 @@ def test_round_trip():
                      "game_input_mode": True,
                      "window_message_mode": False,
                      "scan_pulse_mode": False,
+                     "background_mode": False,
                      "window_retry": 0, "window_retry_interval_ms": 1000,
                      "hotkey": ""},
         "actions": [{"type": "key_press", "key": "a", "hold_ms": 0}],

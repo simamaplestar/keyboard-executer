@@ -90,6 +90,12 @@ class PywinctlWindowManager(WindowManager):
             # 視窗物件失效（已關閉）時 pywinctl 可能丟平台相依例外
             return False
 
+    def is_minimized(self, window: WindowInfo) -> bool:
+        try:
+            return bool(getattr(window.handle, "isMinimized", False))
+        except Exception:
+            return False
+
     def _to_info(self, w) -> WindowInfo:
         box = w.box
         return WindowInfo(

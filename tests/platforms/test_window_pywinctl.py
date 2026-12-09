@@ -255,3 +255,21 @@ def test_activate_no_force_when_active_before_grace():
     info = manager.list_all()[0]
     assert manager.activate(info) is True
     assert forced == []                     # grace 前就成功，不呼叫 force
+
+
+def test_is_minimized_reflects_handle_and_handles_exception():
+    class ExplodingMinWindow(ExplodingWindow):
+        isAlive = True
+
+        @property
+        def isMinimized(self):
+            raise RuntimeError("boom")
+
+    w_min = StubWindow("最小化", minimized=True)
+    w_normal = StubWindow("正常", minimized=False)
+    w_err = ExplodingMinWindow()
+    manager, _ = make_manager([w_min, w_normal, w_err])
+    infos = manager.list_all()
+    assert manager.is_minimized(infos[0]) is True
+    assert manager.is_minimized(infos[1]) is False
+    assert manager.is_minimized(infos[2]) is False

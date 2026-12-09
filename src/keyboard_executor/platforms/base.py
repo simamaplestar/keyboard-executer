@@ -71,6 +71,11 @@ class TextBox:
 class InputBackend(ABC):
     """模擬鍵盤滑鼠。滑鼠座標一律為螢幕絕對座標（相對→絕對換算是呼叫端的責任）。"""
 
+    @property
+    def requires_foreground(self) -> bool:
+        """此後端送出輸入前是否需要把目標視窗拉到前景。"""
+        return True
+
     def set_target_window(self, window: WindowInfo | None) -> None:
         """告知後端目前腳本的目標視窗；一般全域輸入後端不需處理。"""
         del window
@@ -189,8 +194,33 @@ class WindowManager(ABC):
         （macOS 的 getAppName 是百 ms 級 AppleScript，鍵盤動作前勿用 refresh）。"""
         ...
 
+    def is_minimized(self, window: WindowInfo) -> bool:
+        """視窗目前是否處於最小化狀態。"""
+        del window
+        return False
+
+
+def window_capture_rect(
+    window: WindowInfo,
+    region: tuple[int, int, int, int] | list[int] | None,
+    scale: float,
+) -> Rect:
+    """把視窗（或視窗內相對區域）換算為螢幕絕對實體像素 Rect。"""
+    rx, ry, rw, rh = (0, 0, window.width, window.height) if region is None else region
+    return Rect(
+        round((window.x + rx) * scale),
+        round((window.y + ry) * scale),
+        round(rw * scale),
+        round(rh * scale),
+    )
+
 
 class ScreenCapture(ABC):
+    @property
+    def supports_background_window_capture(self) -> bool:
+        """此截圖後端是否支援在不切前景下直接擷取特定視窗內容。"""
+        return False
+
     @abstractmethod
     def capture(self, region: Rect) -> Any:
         """擷取螢幕區域，呼叫端一律傳入螢幕絕對「實體像素」座標（region 契約對所有
@@ -200,6 +230,14 @@ class ScreenCapture(ABC):
         grab）。回傳影像的實際解析度依後端而定，其與呼叫端座標系的比例由
         scale_factor() 量測回報，不在此方法的回傳值中另行標示。"""
         ...
+
+    def capture_window(
+        self,
+        window: WindowInfo,
+        region: tuple[int, int, int, int] | list[int] | None = None,
+    ) -> Any:
+        """擷取目標視窗（或其中相對於視窗左上角的 region）影像；預設回退為螢幕區域截圖。"""
+        return self.capture(window_capture_rect(window, region, self.scale_factor()))
 
     @abstractmethod
     def scale_factor(self) -> float:
