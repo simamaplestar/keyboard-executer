@@ -80,6 +80,9 @@ class InputBackend(ABC):
         """告知後端目前腳本的目標視窗；一般全域輸入後端不需處理。"""
         del window
 
+    def finish_playback(self) -> None:
+        """釋放本次回放取得的輸入狀態。無狀態的後端不需處理。"""
+
     @abstractmethod
     def key_press(self, key: str, hold_ms: int = 0) -> None: ...
 

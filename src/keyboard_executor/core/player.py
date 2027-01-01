@@ -243,13 +243,20 @@ class Player:
                 and callable(getattr(runtime, 'sequence_pending', None))):
             self._pause = SequencePause(runtime, self._stop, self._clock, self._raw_sleep,
                                         validate=self._pause_window_geometry)
+        error = None
         try:
             self._execute_script(script, depth=0)
         except (_PlayerAbort, SequencePauseError) as e:
-            return PlayResult(ok=False, actions_run=self._actions_run, error=str(e))
+            error = str(e)
         except Exception as e:  # 平台層/按鍵映射等意外錯誤不可讓回放崩潰
-            return PlayResult(ok=False, actions_run=self._actions_run, error=f"未預期錯誤: {e}")
-        return PlayResult(ok=True, actions_run=self._actions_run)
+            error = f"未預期錯誤: {e}"
+        finally:
+            try:
+                self._platform.input_backend.finish_playback()
+            except Exception as exc:
+                detail = f"釋放輸入狀態失敗：{exc}"
+                error = f"{error}。{detail}" if error else detail
+        return PlayResult(ok=error is None, actions_run=self._actions_run, error=error)
 
     # -- 腳本層（Task 6 會在此加入 repeat 與 run_script 巢狀） --
 

@@ -21,6 +21,7 @@ from ctypes import wintypes
 
 from keyboard_executor.platforms.base import MouseButton, WindowInfo
 from keyboard_executor.platforms.common.input_pynput import _COMBO_HOLD, _SETTLE, PynputInputBackend
+from keyboard_executor.platforms.win32.background_focus import BackgroundFocus, configure_focus_api
 from keyboard_executor.platforms.win32.keycodes import vk_for_key
 
 _PDI_NOSHIFT = set("abcdefghijklmnopqrstuvwxyz0123456789 `-=[]\\;',./")
@@ -111,7 +112,10 @@ class Win32InputBackend(PynputInputBackend):
                  window_message_mode: bool = False,
                  scan_pulse_mode: bool = False,
                  background_mode: bool = False,
-                 pdi=None, user32=None, literal_typer=None, **kwargs):
+                 pdi=None, user32=None, literal_typer=None, *,
+                 background_focus: bool = False, **kwargs):
+        if background_focus and not background_mode:
+            raise ValueError("背景相容模式必須搭配背景模式")
         if sum((game_input_mode, window_message_mode, scan_pulse_mode, background_mode)) > 1:
             raise ValueError("鍵盤輸入模式不能同時啟用")
         if background_mode:
@@ -131,6 +135,8 @@ class Win32InputBackend(PynputInputBackend):
         self._window_message_mode = window_message_mode
         self._scan_pulse_mode = scan_pulse_mode
         self._background_mode = background_mode
+        self._background_focus = background_focus
+        self._focus: BackgroundFocus | None = None
         self._message_hwnd: int | None = None
         self._keyboard_hwnd: int | None = None
         self._message_held: set[int] = set()
@@ -150,7 +156,11 @@ class Win32InputBackend(PynputInputBackend):
             self._user32 = self._init_real_user32(background_mode=background_mode)
 
     def _init_real_user32(self, *, background_mode: bool):
-        u32 = ctypes.windll.user32
+        if self._background_focus:
+            u32 = ctypes.WinDLL("user32", use_last_error=True)
+            configure_focus_api(u32)
+        else:
+            u32 = ctypes.windll.user32
         u32.GetForegroundWindow.restype = wintypes.HWND
         u32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
         u32.MapVirtualKeyW.restype = wintypes.UINT
@@ -188,9 +198,34 @@ class Win32InputBackend(PynputInputBackend):
         """背景模式不需拉至前景；其餘模式維持前景要求。"""
         return not self._background_mode
 
+    def finish_playback(self) -> None:
+        if self._background_focus:
+            self.set_target_window(None)
+
+    def _release_background(self) -> None:
+        focus = self._focus
+        if focus is None:
+            return
+        try:
+            first_error = None
+            for vk in reversed(tuple(self._bg_held)):
+                try:
+                    self._post_bg_key(vk, False)
+                except RuntimeError as exc:
+                    first_error = first_error or exc
+            if first_error:
+                raise first_error
+        finally:
+            self._focus = None
+            self._message_hwnd = None
+            self._keyboard_hwnd = None
+            self._bg_held.clear()
+            focus.release()
+
     def set_target_window(self, window: WindowInfo | None) -> None:
         """綁定訊息接收 HWND；其他輸入模式保留但不使用。"""
         if window is None:
+            self._release_background()
             self._message_hwnd = None
             self._keyboard_hwnd = None
             self._bg_held.clear()
@@ -201,12 +236,18 @@ class Win32InputBackend(PynputInputBackend):
         try:
             hwnd = int(native)
         except (TypeError, ValueError) as e:
+            self._release_background()
             self._keyboard_hwnd = None
             self._bg_held.clear()
             raise RuntimeError("無法取得目標視窗的 Windows handle") from e
         if hwnd != self._message_hwnd:
+            self._release_background()
             self._keyboard_hwnd = None
             self._bg_held.clear()
+            if self._background_focus:
+                self._focus = BackgroundFocus(self._user32, hwnd)
+        elif self._focus is not None:
+            self._focus.validate(hwnd)
         self._message_hwnd = hwnd
 
     def _message_key(self, key: str) -> tuple[int, list[int]]:
@@ -314,11 +355,14 @@ class Win32InputBackend(PynputInputBackend):
 
     def _bg_post(self, hwnd: int, message: int, wparam: int, lparam: int,
                  *, error: str = "無法將滑鼠訊息送到目標視窗") -> None:
+        if self._focus is not None:
+            self._focus.validate(hwnd)
         if not self._user32.PostMessageW(hwnd, message, wparam, lparam):
             raise RuntimeError(error)
 
     def _post_bg_key(self, vk: int, down: bool) -> None:
-        if not down and vk in self._bg_held:
+        releasing = not down and vk in self._bg_held
+        if releasing:
             target = self._bg_held.pop(vk)
             self._require_bg_hwnd(allow_minimized=True)
             if not self._user32.IsWindow(target):
@@ -329,13 +373,23 @@ class Win32InputBackend(PynputInputBackend):
                 target = self._bg_held[vk]
             else:
                 target = self._resolve_keyboard_target()
+            if down and self._focus is not None:
+                self._focus.ensure(target)
         message, lparam = self._build_key_message(vk, down, self._bg_held)
-        self._bg_post(target, message, vk, lparam, error="無法將按鍵訊息送到目標視窗")
+        try:
+            self._bg_post(target, message, vk, lparam, error="無法將按鍵訊息送到目標視窗")
+        except RuntimeError:
+            if releasing and self._focus is not None:
+                # 保留原接收視窗，結束回放時再驗證身分並嘗試放鍵一次。
+                self._bg_held[vk] = target
+            raise
         if down:
             self._bg_held[vk] = target
 
     def _bg_type_text(self, text: str) -> None:
         target = self._resolve_keyboard_target()
+        if text and self._focus is not None:
+            self._focus.ensure(target)
         for ch in text.replace("\r\n", "\n"):
             if ch in ("\r", "\n"):
                 for down in (True, False):
