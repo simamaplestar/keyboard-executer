@@ -605,7 +605,7 @@ def test_attach_screenshot_passes_png_to_notifier():
         received.append((message, image_png))
 
     engine = RuleEngine(
-        make_platform(FakeScreenCapture(image=np.zeros((4, 4, 3), np.uint8)),
+        make_platform(FakeScreenCapture(image=np.zeros((4, 4, 3), np.uint8), supports_bg=True),
                       FakeOcrEngine([tbox("連線中斷")])),
         storage=DictStorage(), notifier=notifier, clock=Clock())
     engine.evaluate_once([_screenshot_rule(attach=True)])
@@ -638,7 +638,7 @@ def test_encode_failure_falls_back_to_text_notify(monkeypatch):
 
     monkeypatch.setattr(re_mod, "encode_png", boom)
     engine = RuleEngine(
-        make_platform(FakeScreenCapture(image=np.zeros((4, 4, 3), np.uint8)),
+        make_platform(FakeScreenCapture(image=np.zeros((4, 4, 3), np.uint8), supports_bg=True),
                       FakeOcrEngine([tbox("連線中斷")])),
         storage=DictStorage(), notifier=notifier, clock=Clock())
     engine.evaluate_once([_screenshot_rule(attach=True)])   # 不崩潰

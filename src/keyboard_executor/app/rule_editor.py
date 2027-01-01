@@ -175,9 +175,15 @@ class RuleEditorDialog(QDialog):
             "背景視窗截圖（視窗被蓋住時仍可監看；不可最小化）")
         self.background_capture_check.setChecked(model.background_capture)
         layout.addRow("", self.background_capture_check)
-        self._is_darwin = (platform_name or sys.platform) == "darwin"
+        platform_name = platform_name or sys.platform
+        self._is_darwin = platform_name == "darwin"
         if self._is_darwin:
             layout.setRowVisible(self.background_capture_check, False)
+        elif platform_name == "win32":
+            self._capture_label = self.background_capture_check.text()
+            self._manual_background_capture = model.background_capture
+            self.attach_screenshot_check.toggled.connect(self._sync_attachment_capture)
+            self._sync_attachment_capture(model.attach_screenshot)
 
         self.enabled_check = QCheckBox("啟用")
         self.enabled_check.setChecked(model.enabled)
@@ -215,6 +221,15 @@ class RuleEditorDialog(QDialog):
         self.condition_combo.currentIndexChanged.connect(self._update_condition_fields)
         self._update_condition_fields()
         fit_window_to_available_screen(self, 640, 720)
+
+    def _sync_attachment_capture(self, attach: bool) -> None:
+        check = self.background_capture_check
+        if attach:
+            self._manual_background_capture = check.isChecked()
+        check.setChecked(attach or self._manual_background_capture)
+        check.setEnabled(not attach)
+        check.setText("背景視窗截圖（Discord 附圖只擷取指定視窗，不可最小化）"
+                      if attach else self._capture_label)
 
     def _update_condition_fields(self, *_ignored) -> None:
         """只顯示目前條件類型需要的輸入欄位（文字/圖像/顏色互斥），其餘隱藏。

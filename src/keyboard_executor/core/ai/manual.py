@@ -140,6 +140,8 @@ up、down、left、right、f1～f12。座標為目標視窗相對座標。
  "region": 可選 [x,y,w,h], "condition": 條件, "triggers": [觸發動作...],
  "interval_sec": 可選 >0, "cooldown_sec": 可選 >=0, "enabled": 可選布林,
  "attach_screenshot": 可選布林, "background_capture": 可選布林（僅 Windows；背景視窗截圖，視窗被蓋住時仍可監看，不可最小化）}
+Windows 勾選 Discord 附圖時，辨識與附圖都會直接使用規則指定的視窗。即使舊規則缺少 background_capture
+或設定為 false，也不會改抓桌面。若符合多個視窗、最小化或擷取失敗，會跳過該輪。修改後請重新開始監看。
 
 ## condition
 - OCR 文字：{"type":"text", "pattern":文字或regex, "mode":"contains"/"regex",

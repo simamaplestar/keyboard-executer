@@ -129,20 +129,19 @@ class RuleEngine:
             except Exception:
                 pass  # notifier 失敗不可拖垮監看
 
-    def _capture_for_rule(self, rule: Rule):
-        if not rule.background_capture:
-            return self._platform.screen_capture
-        if self._background_capture is None:
-            if getattr(self._platform.screen_capture, "supports_background_window_capture", False):
-                self._background_capture = self._platform.screen_capture
-                return self._background_capture
-            if self._platform_factory is None:
-                raise RuntimeError("此執行環境未提供背景視窗截圖能力")
-            cap = self._platform_factory(background_mode=True).screen_capture
-            if cap is None:
-                raise RuntimeError("此執行環境未提供背景視窗截圖能力")
-            self._background_capture = cap
-        return self._background_capture
+    def _window_capture(self):
+        cap = self._background_capture
+        if cap is None:
+            cap = self._platform.screen_capture
+            if (not getattr(cap, "supports_background_window_capture", False)
+                    and self._platform_factory is not None):
+                cap = self._platform_factory(background_mode=True).screen_capture
+        # 一般螢幕擷取也有 capture_window，但只會按桌面座標裁切，不能用於背景附圖。
+        if (not getattr(cap, "supports_background_window_capture", False)
+                or not callable(getattr(cap, "capture_window", None))):
+            raise RuntimeError("此執行環境未提供背景視窗截圖能力")
+        self._background_capture = cap
+        return cap
 
     def _matches(self, rule: Rule):
         wm = self._platform.window_manager
@@ -153,15 +152,17 @@ class RuleEngine:
                                 rule.target_window.title_pattern, rule.target_window.app_name)
             return False, None
         win = windows[0]
-        cap = self._capture_for_rule(rule)
-        if (
-            rule.background_capture
-            and callable(getattr(wm, "is_minimized", None))
-            and wm.is_minimized(win)
-        ):
-            raise RuntimeError(
-                "目標視窗已最小化，背景模式無法擷取畫面，請還原視窗（可置於其他視窗後方）"
-            )
+        if rule.uses_window_capture:
+            if rule.attach_screenshot and len(windows) > 1:
+                raise RuntimeError("有多個視窗符合附圖規則，請縮小視窗標題或程式名稱的比對範圍")
+            if callable(getattr(wm, "is_minimized", None)) and wm.is_minimized(win):
+                raise RuntimeError(
+                    "目標視窗已最小化，背景模式無法擷取畫面，請還原視窗（可置於其他視窗後方）"
+                )
+            cap = self._window_capture()
+        else:
+            cap = self._platform.screen_capture
+        # 辨識和通知共用本輪的同一張影像，避免再次擷取時視窗已改變。
         image = capture_window_region(cap, win, rule.region)
         if rule.condition.type == "text":
             boxes = self._platform.ocr_engine.recognize(image)

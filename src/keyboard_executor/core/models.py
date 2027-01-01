@@ -811,6 +811,11 @@ class Rule:
     background_capture: bool = False
 
     @property
+    def uses_window_capture(self) -> bool:
+        """Windows 的通知附圖不可來自桌面，舊檔即使明寫 false 也適用。"""
+        return self.background_capture or (self.attach_screenshot and sys.platform == "win32")
+
+    @property
     def trigger(self) -> RuleTrigger:
         """相容便利：回第一個觸發動作（單一動作規則等同舊 trigger）。"""
         return self.triggers[0]

@@ -259,7 +259,7 @@ def test_watch_controller_wires_platform_factory_into_real_rule_engine(tmp_path)
     bg_platform = Platform(
         input_backend=FakeInputBackend(),
         window_manager=FakeWindowManager([window]),
-        screen_capture=FakeScreenCapture(image=np.ones((4, 4, 3), dtype=np.uint8)),
+        screen_capture=FakeScreenCapture(image=np.ones((4, 4, 3), dtype=np.uint8), supports_bg=True),
         ocr_engine=FakeOcrEngine([]),
         background_mode=True,
     )
@@ -418,7 +418,7 @@ def test_cli_play_passes_background_mode_and_disables_corner_failsafe(tmp_path, 
     bg_plat = Platform(
         input_backend=FakeInputBackend(),
         window_manager=FakeWindowManager([window]),
-        screen_capture=FakeScreenCapture(image=np.ones((4, 4, 3), dtype=np.uint8)),
+        screen_capture=FakeScreenCapture(image=np.ones((4, 4, 3), dtype=np.uint8), supports_bg=True),
         ocr_engine=FakeOcrEngine([]),
         background_mode=True,
     )
@@ -634,3 +634,32 @@ def test_background_focus_reaches_gui_and_cli_play(tmp_path, capsys, caplog, mon
     for platform in platforms:
         assert platform.window_manager.activated == []
         assert platform.input_backend.calls == [("key_down", "right"), ("key_up", "right")]
+
+
+@pytest.mark.parametrize("initial", [False, True])
+def test_windows_rule_attachment_requires_window_capture(qapp, tmp_path, initial):
+    model = RuleEditorModel()
+    model.name, model.title_pattern = "通知", "文件"
+    model.pattern, model.message = "完成", "狀態"
+    model.attach_screenshot = initial
+    storage = RuleStorage(tmp_path)
+    dialog = RuleEditorDialog(model, storage, platform_name="win32")
+    try:
+        attach, background = dialog.attach_screenshot_check, dialog.background_capture_check
+        assert background.isChecked() is initial
+        attach.setChecked(True)
+        assert background.isChecked() and not background.isEnabled()
+        assert "指定視窗" in background.text()
+        attach.setChecked(False)
+        assert background.isEnabled() and not background.isChecked()
+        background.setChecked(True)
+        attach.setChecked(True)
+        attach.setChecked(False)
+        assert background.isEnabled() and background.isChecked()
+        background.setChecked(False)
+        attach.setChecked(True)
+        dialog.save_button.click()
+        saved = storage.load("通知")
+        assert saved.attach_screenshot and saved.background_capture
+    finally:
+        dialog.close()

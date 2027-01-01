@@ -62,7 +62,7 @@ def test_run_watch_attach_screenshot_rule_notifies_without_crashing(tmp_path):
     platform = Platform(
         input_backend=FakeInputBackend(),
         window_manager=FakeWindowManager([window]),
-        screen_capture=FakeScreenCapture(image=np.zeros((4, 4, 3), dtype=np.uint8)),
+        screen_capture=FakeScreenCapture(image=np.zeros((4, 4, 3), dtype=np.uint8), supports_bg=True),
         ocr_engine=FakeOcrEngine([TextBox(text="斷線", x=0, y=0, width=10, height=10,
                                           confidence=0.9)]))
     echoes = []
