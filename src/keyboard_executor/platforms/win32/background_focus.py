@@ -76,22 +76,24 @@ class BackgroundFocus:
             raise RuntimeError("前景視窗正在切換，無法安全設定背景焦點")
         return hwnd, self._state(0)
 
-    def ensure(self, target: int) -> None:
+    def ensure(self, target: int) -> bool:
+        """僅在本次實際取得背景焦點時回傳 True。"""
         self.validate(target)
         front = self._front()
         if front[0] == self._root:
             self._owned = None
             if target != self._root and front[1][1] != target:
                 raise RuntimeError("目標視窗的輸入欄位已切換，已停止傳送")
-            return
+            return False
         active, focused = self._state(self._identity[0])
         if active == self._root and focused == target:
-            return
+            return False
         if active not in (None, self._root) or focused not in (None, self._owned):
             raise RuntimeError("目標程式的其他視窗正在接收輸入，已停止傳送")
         self._change(target, front, release=False)
         if self._state(self._identity[0]) != (self._root, target):
             raise RuntimeError("目標視窗未保留背景鍵盤焦點")
+        return True
 
     def release(self) -> None:
         target = self._owned

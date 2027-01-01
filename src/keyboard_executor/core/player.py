@@ -131,7 +131,30 @@ class Player:
         else:
             self._raw_sleep(seconds)
 
-    def _direction_combo(self, backend, keys, lead_keys, hold):
+    def _hold_keys(self, backend, seconds, *, repeat_key=None, restore=True):
+        """僅單鍵要求自動重複。相容模式在組合鍵長按期間也要檢查焦點。"""
+        interval = backend.key_repeat_interval(repeat_key) if repeat_key is not None else None
+        monitor = restore and backend.background_focus_enabled
+        if not monitor and interval is None:
+            return self._sleep(seconds)
+        deadline = self._clock() + seconds if monitor else None
+
+        def can_send():
+            self._check_stop()
+            return deadline is None or self._clock() < deadline
+
+        while seconds > 1e-9 and not self._stop.is_set():
+            step = min(interval or .03, seconds)
+            self._sleep(step)
+            seconds -= step
+            if seconds <= 1e-9 or self._stop.is_set() or not can_send():
+                return
+            consumed = backend.maintain_held_keys(can_send=can_send, repeat_key=repeat_key)
+            seconds -= max(0.0, consumed or 0.0)
+            if deadline is not None:
+                seconds = min(seconds, deadline - self._clock())
+
+    def _direction_combo(self, backend, keys, lead_keys, hold, *, restore):
         """方向鍵先按住，另一鍵按完放開後方向鍵才放；finally 保證全部放鍵。"""
         pressed = []
         primary_exc: BaseException | None = None
@@ -139,17 +162,20 @@ class Player:
             for key in keys[:lead_keys]:
                 backend.key_down(key)
                 pressed.append(key)
-            self._sleep(DIRECTION_LEAD_MS / 1000)
+            self._hold_keys(backend, DIRECTION_LEAD_MS / 1000, restore=restore)
             if self._stop.is_set():
                 return
+            if restore:
+                backend.maintain_held_keys(can_send=lambda: not self._stop.is_set())
+                self._check_stop()
             for key in keys[lead_keys:]:
                 backend.key_down(key)
                 pressed.append(key)
-            self._sleep(hold)
+            self._hold_keys(backend, hold, restore=restore)
             while len(pressed) > lead_keys:
                 backend.key_up(pressed.pop())
             if not self._stop.is_set():
-                self._sleep(DIRECTION_TRAIL_MS / 1000)
+                self._hold_keys(backend, DIRECTION_TRAIL_MS / 1000, restore=restore)
         except BaseException as exc:
             primary_exc = exc
             raise
@@ -609,18 +635,7 @@ class Player:
                 # 硬體自動重複的後端可要求分段等待並在段間重送 key-down。
                 backend.key_down(p["key"])
                 try:
-                    remaining = p["hold_ms"] / 1000
-                    interval = backend.key_repeat_interval(p["key"])
-                    if interval is None:
-                        self._sleep(remaining)
-                    else:
-                        while remaining > 1e-9 and not self._stop.is_set():
-                            step = min(interval, remaining)
-                            self._sleep(step)
-                            remaining -= step
-                            if remaining > 1e-9 and not self._stop.is_set():
-                                consumed = backend.key_repeat(p["key"]) or 0.0
-                                remaining -= max(0.0, consumed)
+                    self._hold_keys(backend, p["hold_ms"] / 1000, repeat_key=p["key"])
                 finally:
                     backend.key_up(p["key"])
             else:
@@ -644,13 +659,13 @@ class Player:
                 self._pause.hold(keys, p['hold_ms'] / 1000 if p['hold_ms'] else .04,
                                  script, win, backend, restore=p['hold_ms'] > 0)
             elif directional:
-                self._direction_combo(backend, keys, lead_keys, hold)
+                self._direction_combo(backend, keys, lead_keys, hold, restore=p["hold_ms"] > 0)
             elif p["hold_ms"] > 0:
                 # 長按由 Player 掌管：可中斷 _sleep 撐住，finally 保證放鍵，
                 # 停止途中不卡鍵、放鍵後由下一個 _check_stop 中止。
                 backend.key_combo_down(keys)
                 try:
-                    self._sleep(p["hold_ms"] / 1000)
+                    self._hold_keys(backend, p["hold_ms"] / 1000)
                 finally:
                     backend.key_combo_up(keys)
             else:

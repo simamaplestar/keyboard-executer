@@ -74,11 +74,18 @@ class SequencePause:
                 return
             self.sleep(min(_QUANTUM, remaining))
 
-    def _settle(self, seconds):
-        # 方向鍵前後的短暫停留；只檢查停止，提示留到按住段或下一個動作處理。
+    def _can_restore(self):
+        self.check_stop()
+        return not self.pending
+
+    def _settle(self, seconds, backend=None):
+        # 方向鍵前後的短暫停留；有提示就不補按，留到按住段或下一個動作處理。
         deadline = self.clock() + seconds
         while (remaining := deadline - self.clock()) > 1e-9:
             self.check_stop()
+            if backend is not None and not self.pending:
+                backend.maintain_held_keys(can_send=lambda: self._can_restore() and self.clock() < deadline)
+                remaining = max(0., deadline - self.clock())
             self.sleep(min(_QUANTUM, remaining))
         self.check_stop()
 
@@ -98,7 +105,7 @@ class SequencePause:
         def press():
             for index, key in enumerate(keys):
                 if index and index == lead_keys and lead:
-                    self._settle(lead)
+                    self._settle(lead, backend if restore else None)
                 self.check_stop()
                 if self._handling:
                     self.check_resume()
@@ -109,6 +116,8 @@ class SequencePause:
                     # the full long hold or consumes this interrupted short tap.
                     self.checkpoint(script, win)
                     return
+                if restore and index and index == lead_keys:
+                    backend.maintain_held_keys(can_send=self._can_restore)
                 # Include the attempted key in cleanup even if its native press fails.
                 pressed.append(key)
                 backend.key_down(key)
@@ -120,6 +129,9 @@ class SequencePause:
             deadline = self.action_time() + seconds
             interval = backend.key_repeat_interval(keys[0]) if repeat else None
             next_repeat = self.action_time() + interval if interval else None
+            def can_send():
+                return self._can_restore() and self.action_time() < deadline
+
             while pressed:
                 resumed = self.checkpoint(script, win)
                 if not pressed:  # a short tap was already sent; never replay it
@@ -128,11 +140,14 @@ class SequencePause:
                 remaining = deadline - now
                 if remaining <= 1e-9:
                     break
+                if restore and not repeat:
+                    backend.maintain_held_keys(can_send=can_send)
+                    remaining = max(0., deadline - self.action_time())
                 if interval:
                     if resumed:
                         next_repeat = now + interval
                     if now + 1e-9 >= next_repeat:
-                        backend.key_repeat(keys[0])
+                        backend.maintain_held_keys(can_send=can_send, repeat_key=keys[0])
                         next_repeat = self.action_time() + interval
                         continue
                     remaining = min(remaining, next_repeat - now)
@@ -140,7 +155,7 @@ class SequencePause:
             if trail and 0 < lead_keys < len(pressed):
                 while len(pressed) > lead_keys:
                     backend.key_up(pressed.pop())
-                self._settle(trail)
+                self._settle(trail, backend if restore else None)
         finally:
             try:
                 release()

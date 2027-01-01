@@ -102,6 +102,198 @@ def make_backend():
     return backend, win
 
 
+class _Panel:
+    supports_sequence_input = True
+
+    def __call__(self, script, win):
+        pass
+
+    def sequence_pending(self):
+        return False
+
+    def pause_for_sequence(self, script, win):
+        pytest.fail("未要求暫停")
+
+
+def _play_hold(action, *, panel=False, transitions=(), foreground=False, stop=None):
+    """模擬目標在失去焦點時清空按鍵，記錄收到的新按下、重複與放開。"""
+    backend, win = make_backend()
+    if foreground:
+        win.foreground = win.active = win.focus = ROOT
+    stop = stop or threading.Event()
+    now = 0.
+    changes = list(transitions)
+    messages = []
+    post = win.PostMessageW
+
+    def record(hwnd, message, key, lp):
+        assert hwnd == ROOT
+        kind = "up" if message == 0x101 else "repeat" if lp & (1 << 30) else "down"
+        messages.append((round(now, 4), kind, key))
+        return post(hwnd, message, key, lp)
+
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+        while changes and now + 1e-9 >= changes[0][0]:
+            _, state = changes.pop(0)
+            if state == "front":
+                win.foreground = win.active = win.focus = ROOT
+            elif state == "back":
+                win.foreground = FRONT
+                win.active = win.focus = None
+            elif state == "stop":
+                stop.set()
+            elif state == "slow_focus":
+                focus = win.SetFocus
+
+                def slow_focus(target):
+                    nonlocal now
+                    if target:
+                        now += .1
+                    return focus(target)
+
+                win.SetFocus = slow_focus
+            else:
+                state(win)
+
+    win.PostMessageW = record
+    settings = {"background_mode": True, "background_focus": True}
+    if panel:
+        settings["sequence_input"] = {"enabled": True, "mode": "panel",
+                                      "panel_region": [0, 0, 40, 40]}
+    script = script_from_dict({"name": "長按", "target_window": {"title_pattern": "背景視窗"},
+                               "actions": [action], "settings": settings})
+    manager = FakeWindowManager([_window()])
+    player = Player(Platform(backend, manager, background_mode=True), stop_event=stop,
+                    sleep=advance, clock=lambda: now, on_action_boundary=_Panel() if panel else None)
+    result = player.play(script)
+    assert not manager.activated and not backend._bg_held
+    assert not win.attached and not win.locked
+    return result, win, messages
+
+
+@pytest.mark.parametrize("panel", [False, True])
+def test_long_combo_resumes_only_when_target_goes_back_to_background(panel):
+    action = {"type": "key_combo", "keys": ["a", "right"], "hold_ms": 11000}
+    result, win, messages = _play_hold(action, panel=panel, transitions=[(2., "front"), (6., "back")])
+    assert result.ok, result.error
+    assert win.foreground == FRONT and win.front_focus == FRONT + 1
+    assert [(kind, key) for _, kind, key in messages] == [
+        ("down", 0x27), ("down", 0x41), ("down", 0x27), ("down", 0x41),
+        ("up", 0x41), ("up", 0x27)]
+    assert 6 <= messages[2][0] == messages[3][0] <= 6.06
+    assert [t for t, kind, _ in messages if kind == "up"] == [11.1, 11.2]
+    assert win.lock_calls == [1, 2, 1, 2]
+
+
+@pytest.mark.parametrize("panel", [False, True])
+def test_single_key_restarts_instead_of_repeating_a_lost_key(panel):
+    action = {"type": "key_press", "key": "right", "hold_ms": 300}
+    result, win, messages = _play_hold(action, panel=panel, foreground=True,
+                                       transitions=[(.12, "back")])
+    assert result.ok, result.error
+    assert [t for t, kind, _ in messages if kind == "down"] == [0, .12]
+    assert messages[-1] == (.3, "up", 0x27)
+    assert len(messages) == 11 and win.foreground == FRONT
+
+
+@pytest.mark.parametrize("panel", [False, True])
+def test_hold_resumes_each_loss_once_and_waits_out_transient_missing_foreground(panel):
+    action = {"type": "key_combo", "keys": ["left", "up"], "hold_ms": 900}
+    result, win, messages = _play_hold(action, panel=panel, foreground=True, transitions=[
+        (.12, lambda w: setattr(w, "foreground", None)), (.18, "back"),
+        (.3, "front"), (.6, "back")])
+    assert result.ok, result.error
+    assert [(t, key) for t, kind, key in messages if kind == "down"] == [
+        (0, 0x25), (0, 0x26), (.18, 0x25), (.18, 0x26), (.6, 0x25), (.6, 0x26)]
+    assert messages[-2:] == [(.9, "up", 0x26), (.9, "up", 0x25)]
+    assert win.lock_calls == [1, 2, 1, 2]
+
+
+@pytest.mark.parametrize("panel", [False, True])
+def test_stop_or_end_of_hold_wins_over_focus_recovery(panel):
+    action = {"type": "key_combo", "keys": ["left"], "hold_ms": 600}
+    for changes, end in [([(.3, "back"), (.3, "stop")], .3), ([(.6, "back")], .6)]:
+        _, win, messages = _play_hold(action, panel=panel, foreground=True, transitions=changes)
+        assert messages == [(0, "down", 0x25), (end, "up", 0x25)]
+        assert not win.lock_calls
+
+
+@pytest.mark.parametrize("panel", [False, True])
+@pytest.mark.parametrize("switch", [.12, .54])
+@pytest.mark.parametrize("single", [False, True])
+def test_recovery_time_counts_toward_the_original_hold(panel, switch, single):
+    action = ({"type": "key_press", "key": "left", "hold_ms": 600} if single else
+              {"type": "key_combo", "keys": ["left"], "hold_ms": 600})
+    result, win, messages = _play_hold(action, panel=panel, foreground=True,
+                                       transitions=[(switch, "slow_focus"), (switch, "back")])
+    assert result.ok and win.foreground == FRONT
+    assert [t for t, kind, _ in messages if kind == "down"] == (
+        [0., .22] if switch < .5 else [0.])
+    assert messages[-1] == (max(.6, round(switch + .1, 2)), "up", 0x25)
+
+
+@pytest.mark.parametrize("panel", [False, True])
+def test_tap_and_switching_to_foreground_do_not_redeliver_keys(panel):
+    action = {"type": "key_combo", "keys": ["left", "a"]}
+    result, win, messages = _play_hold(action, panel=panel, foreground=True,
+                                       transitions=[(.14, "back")])
+    assert result.ok and len(messages) == 4 and not win.lock_calls
+    result, win, messages = _play_hold(dict(action, hold_ms=400), panel=panel,
+                                       transitions=[(.18, "front")])
+    assert result.ok and len(messages) == 4 and win.focus == ROOT
+    assert ("focus", None) not in win.events
+
+
+@pytest.mark.parametrize("panel", [False, True])
+def test_long_combo_restores_leading_direction_before_pressing_second_key(panel):
+    action = {"type": "key_combo", "keys": ["right", "a"], "hold_ms": 600}
+    result, _, messages = _play_hold(action, panel=panel, foreground=True, transitions=[(.06, "back")])
+    assert result.ok, result.error
+    assert [(kind, key) for _, kind, key in messages] == [
+        ("down", 0x27), ("down", 0x27), ("down", 0x41), ("up", 0x41), ("up", 0x27)]
+    assert messages[2][0] == .1
+
+
+@pytest.mark.parametrize("panel", [False, True])
+@pytest.mark.parametrize("problem", ["stop", "minimize", "changed_owner", "denied"])
+@pytest.mark.parametrize("single", [False, True])
+def test_lost_hold_never_represses_if_recovery_becomes_unsafe(panel, problem, single):
+    stop = threading.Event()
+
+    def interfere(win):
+        if problem == "denied":
+            win.LockSetForegroundWindow = lambda mode: False
+            return
+        focus = win.SetFocus
+
+        def interrupted(target):
+            old = focus(target)
+            if target is not None:
+                if problem == "stop":
+                    stop.set()
+                elif problem == "minimize":
+                    win.iconic.add(ROOT)
+                else:
+                    win.owners[ROOT] = (TARGET_THREAD, 101)
+            return old
+
+        win.SetFocus = interrupted
+
+    action = ({"type": "key_press", "key": "left", "hold_ms": 600} if single else
+              {"type": "key_combo", "keys": ["left", "up"], "hold_ms": 600})
+    result, win, messages = _play_hold(action, panel=panel, foreground=True, stop=stop,
+                                       transitions=[(.12, interfere), (.12, "back")])
+    assert not result.ok
+    keys = [0x25] if single else [0x25, 0x26]
+    assert [key for _, kind, key in messages if kind == "down"] == keys
+    assert not any(t >= .12 and kind != "up" for t, kind, key in messages)
+    assert [key for _, kind, key in messages if kind == "up"] == (
+        [] if problem == "changed_owner" else keys[::-1])
+    assert win.foreground == FRONT
+
+
 def test_background_focus_requires_background_mode():
     with pytest.raises(ValueError, match="背景"):
         Win32InputBackend(background_focus=True, user32=FocusWindows())
@@ -124,6 +316,42 @@ def test_background_focus_keeps_foreground_order_and_reuses_focus():
     assert win.focus is None and not win.attached
     assert not win.locked
     assert win.events[-3:] == [("attach", True), ("focus", None), ("attach", False)]
+
+
+def test_repeat_after_loss_recovers_original_child_and_modifier_order_once():
+    backend, win = make_backend()
+    win.children[ROOT] = [CHILD]
+    win.classes[CHILD] = "Edit"
+    win.foreground, win.active, win.focus = ROOT, ROOT, CHILD
+    backend.key_combo_down(["alt", "a"])
+    win.foreground, win.active, win.focus = FRONT, None, None
+    backend.key_repeat("a")
+    backend.key_repeat("a")
+    backend.finish_playback()
+    assert all(h == CHILD for h, *_ in win.ops)
+    assert [(msg, vk, bool(lp & (1 << 30))) for _, msg, vk, lp in win.ops] == [
+        (0x104, 0x12, False), (0x104, 0x41, False), (0x104, 0x12, False),
+        (0x104, 0x41, False), (0x104, 0x41, True),
+        (0x105, 0x41, True), (0x105, 0x12, True)]
+
+
+def test_partial_recovery_failure_still_releases_all_keys_in_reverse_order():
+    backend, win = make_backend()
+    win.foreground = win.active = win.focus = ROOT
+    backend.key_combo_down(["right", "a"])
+    win.foreground, win.active, win.focus = FRONT, None, None
+    post = win.PostMessageW
+
+    def fail_second(hwnd, msg, key, lp):
+        return False if msg == 0x100 and key == 0x41 else post(hwnd, msg, key, lp)
+
+    win.PostMessageW = fail_second
+    with pytest.raises(RuntimeError, match="長按"):
+        backend.maintain_held_keys(can_send=lambda: True)
+    backend.finish_playback()
+    assert [(msg, key) for _, msg, key, _ in win.ops] == [
+        (0x100, 0x27), (0x100, 0x41), (0x100, 0x27), (0x101, 0x41), (0x101, 0x27)]
+    assert win.focus is None and not win.attached and not win.locked
 
 
 @pytest.mark.parametrize("problem", [

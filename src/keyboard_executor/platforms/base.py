@@ -107,6 +107,11 @@ class InputBackend(ABC):
         del key
         return 0.0
 
+    def maintain_held_keys(self, *, can_send: Callable[[], bool],
+                           repeat_key: str | None = None) -> float:
+        """長按檢查點。組合鍵預設只等待，單鍵沿用原有的自動重複。"""
+        return self.key_repeat(repeat_key) if repeat_key is not None else 0.0
+
     @abstractmethod
     def key_combo(self, keys: list[str]) -> None: ...
 

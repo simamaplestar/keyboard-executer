@@ -364,6 +364,38 @@ class Win32InputBackend(PynputInputBackend):
         if not self._user32.PostMessageW(hwnd, message, wparam, lparam):
             raise RuntimeError(error)
 
+    def maintain_held_keys(self, *, can_send, repeat_key=None) -> float:
+        if self._focus is None:
+            return super().maintain_held_keys(can_send=can_send, repeat_key=repeat_key)
+        repeat = self._message_key(repeat_key)[0] if repeat_key is not None else None
+        if repeat is not None and repeat not in self._bg_held:
+            raise RuntimeError("無法重複尚未按住的按鍵")
+        if not self._bg_held:
+            return 0.0
+        self._require_bg_hwnd()
+        target = next(iter(self._bg_held.values()))
+        if any(hwnd != target for hwnd in self._bg_held.values()):
+            raise RuntimeError("長按期間背景接收視窗已變更，已停止傳送")
+        # 切換途中可能暫時沒有前景視窗，留給下一次檢查，不在此時送鍵。
+        if not self._user32.GetForegroundWindow():
+            return 0.0
+        if self._focus.ensure(target):
+            # 失焦的接收端可能清空整組按鍵。依原順序補一次全新的按下，
+            # 保留放鍵紀錄，避免停止或部分送出失敗時漏掉清理。
+            keys, prior = self._bg_held, set()
+        elif repeat is not None:
+            keys, prior = (repeat,), set(self._bg_held)
+        else:
+            return 0.0
+        for vk in keys:
+            if not can_send():
+                break
+            self._require_bg_hwnd()
+            message, lparam = self._build_key_message(vk, True, prior)
+            self._bg_post(target, message, vk, lparam, error="無法傳送背景長按按鍵")
+            prior.add(vk)
+        return 0.0
+
     def _post_bg_key(self, vk: int, down: bool) -> None:
         if self._background_focus and not down and vk not in self._bg_held:
             # 取消未送達的按鍵時沒有原接收視窗，不能重新查找並誤送放鍵。
@@ -627,6 +659,8 @@ class Win32InputBackend(PynputInputBackend):
         return None
 
     def key_repeat(self, key: str) -> float:
+        if self._focus is not None:
+            return self.maintain_held_keys(can_send=lambda: True, repeat_key=key)
         if self._window_message_mode or self._background_mode:
             vk, _modifiers = self._message_key(key)
             held = self._bg_held if self._background_mode else self._message_held
