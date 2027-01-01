@@ -25,6 +25,8 @@ class FocusWindows(SpyBackgroundUser32):
         self.active = self.focus = None
         self.front_focus = FRONT + 1
         self.attached = False
+        self.locked = False
+        self.lock_calls = []
         self.events = []
         self.previous = OTHER
 
@@ -59,10 +61,18 @@ class FocusWindows(SpyBackgroundUser32):
         self.attached = attach
         return True
 
+    def LockSetForegroundWindow(self, mode):
+        assert self.attached and mode == (2 if self.locked else 1)
+        self.lock_calls.append(mode)
+        self.locked = mode == 1
+        return True
+
     def SetFocus(self, target):
         assert self.attached
         self.events.append(("focus", target))
         if target is not None:
+            if not self.locked:  # 部分桌面允許 SetFocus 將目標帶到前景
+                self.foreground = ROOT
             self.active = ROOT
             self.previous = FRONT  # Windows 可能把目標往上移
         old, self.focus = self.focus, target
@@ -79,7 +89,7 @@ class FocusWindows(SpyBackgroundUser32):
         return True
 
     def PostMessageW(self, hwnd, message, wparam, lparam):
-        assert not self.attached
+        assert not self.attached and not self.locked
         self.events.append(("post", message))
         return super().PostMessageW(hwnd, message, wparam, lparam)
 
@@ -108,9 +118,11 @@ def test_background_focus_keeps_foreground_order_and_reuses_focus():
         ("attach", True), ("focus", ROOT), ("attach", False), ("order", OTHER),
         ("post", 0x100), ("post", 0x100), ("post", 0x101), ("post", 0x102)]
     assert win.foreground == FRONT and win.front_focus == FRONT + 1
+    assert win.lock_calls == [1, 2]
     assert backend.requires_foreground is False
     backend.set_target_window(None)
     assert win.focus is None and not win.attached
+    assert not win.locked
     assert win.events[-3:] == [("attach", True), ("focus", None), ("attach", False)]
 
 
@@ -153,6 +165,7 @@ def test_background_focus_fails_closed(problem):
     with pytest.raises(RuntimeError):
         backend.key_down("left")
     assert not win.attached and not win.ops
+    assert not win.locked
     if problem != "cannot_restore":
         assert not win.events or all(event[0] == "attach" for event in win.events)
 
@@ -265,3 +278,80 @@ def test_background_focus_cleanup_error_does_not_hide_playback_error():
     })
     result = Player(platform, sleep=fail).play(script)
     assert not result.ok and "播放中斷測試" in result.error
+
+
+def test_background_focus_balancing_an_unaccepted_key_does_not_post():
+    backend, win = make_backend()
+    win.AttachThreadInput = lambda *_: False
+    with pytest.raises(RuntimeError):
+        backend.key_down("right")
+    # 暫停機制會對「已嘗試」按下的按鍵一併呼叫 key_up。
+    backend.key_up("right")
+    assert win.ops == []
+
+
+def test_background_focus_never_activates_when_windows_denies_protection():
+    backend, win = make_backend()
+    win.LockSetForegroundWindow = lambda mode: False
+    with pytest.raises(RuntimeError, match="保護前景"):
+        backend.key_press("right")
+    assert win.foreground == FRONT and not win.attached
+    assert ("focus", ROOT) not in win.events and not win.ops
+
+
+def test_background_focus_releases_protection_even_if_setfocus_raises():
+    backend, win = make_backend()
+
+    def fail(_):
+        raise RuntimeError("設定失敗")
+
+    win.SetFocus = fail
+    with pytest.raises(RuntimeError, match="設定失敗"):
+        backend.key_press("left")
+    assert not win.attached and not win.locked
+    assert win.lock_calls == [1, 2] and not win.ops
+
+
+def test_background_focus_does_not_redirect_repeat_when_child_closes():
+    backend, win = make_backend()
+    win.children[ROOT] = [CHILD]
+    win.classes[CHILD] = "Edit"
+    backend.key_down("right")
+    win.windows.remove(CHILD)
+    win.children.clear()
+    win.focus = None
+    with pytest.raises(RuntimeError, match="接收視窗"):
+        backend.key_repeat("right")
+    backend.finish_playback()
+    assert [(hwnd, message) for hwnd, message, *_ in win.ops] == [(CHILD, 0x100)]
+
+
+def test_background_focus_aborts_if_foreground_changes_during_lock():
+    backend, win = make_backend()
+    lock = win.LockSetForegroundWindow
+
+    def change_focus(mode):
+        if mode == 1:
+            win.front_focus += 1
+        return lock(mode)
+
+    win.LockSetForegroundWindow = change_focus
+    with pytest.raises(RuntimeError, match="前景"):
+        backend.key_down("left")
+    assert win.lock_calls == [1, 2] and not win.attached and not win.locked
+    assert ("focus", ROOT) not in win.events and not win.ops
+
+
+def test_background_focus_does_not_post_if_protection_was_lost():
+    backend, win = make_backend()
+    lock = win.LockSetForegroundWindow
+
+    def lost(mode):
+        lock(mode)
+        return mode == 1
+
+    win.LockSetForegroundWindow = lost
+    with pytest.raises(RuntimeError, match="前景保護"):
+        backend.key_down("right")
+    backend.finish_playback()
+    assert not win.attached and not win.ops and win.focus is None

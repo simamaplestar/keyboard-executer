@@ -35,7 +35,7 @@
 
 **Files:** 修改 `src/keyboard_executor/` 下的 `core/models.py`、`platforms/factory.py`、`core/rule_engine.py`、`cli.py`、編輯器、列表及執行控制器，更新對應測試、`core/ai/manual.py`、`README.md` 和 `docs/usage-guide.md`。
 
-- [ ] 撰寫設定往返、非法組合、編輯器切換和執行入口測試，先以 `python -m pytest -q -k background_focus` 確認缺少設定而失敗。
-- [ ] 新增 `ScriptSettings.background_focus: bool = False`，選用時啟用背景模式，舊腳本省略新欄位。工廠將選項交給工作 1 的後端。
-- [ ] 加入模式選項、提示、摘要與操作說明。執行選定測試與 `python -m pytest -q`，提交通過的變更。
-- [ ] 使用獨立輸出路徑打包 Windows 執行檔，確認封裝內容及啟動，驗證背景位移與前景焦點。記錄受限或未通過項目。
+- [x] 撰寫設定往返、非法組合、編輯器切換和執行入口測試，先以 `python -m pytest -q -k background_focus` 確認缺少設定而失敗。
+- [x] 新增 `ScriptSettings.background_focus: bool = False`，選用時啟用背景模式，舊腳本省略新欄位。工廠將選項交給工作 1 的後端。
+- [x] 加入模式選項、提示、摘要與操作說明。執行選定測試與 `python -m pytest -q`，提交通過的變更。
+- [x] 使用獨立輸出路徑打包 Windows 執行檔，確認封裝內容及啟動，驗證背景位移與前景焦點。記錄受限或未通過項目。

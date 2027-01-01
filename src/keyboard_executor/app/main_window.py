@@ -669,8 +669,9 @@ class MainWindow(QMainWindow):
             except Exception:
                 bg_mode = False
         if bg_mode:
+            mode = "背景相容模式" if getattr(job, "background_focus", False) else "背景模式"
             self.append_log(
-                f"開始回放：{name}（背景模式已停用滑鼠左上角停止，請按 {stop_key} 緊急停止）"
+                f"開始回放：{name}（{mode}已停用滑鼠左上角停止，請按 {stop_key} 緊急停止）"
             )
         else:
             self.append_log(f"開始回放：{name}（{stop_key} 或滑鼠甩到螢幕左上角可緊急停止）")

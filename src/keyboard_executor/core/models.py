@@ -604,6 +604,19 @@ class ScriptSettings:
     chat_reply: ChatReplyConfig | None = None
     sequence_input: SequenceInputConfig | None = None
     timed_keys: tuple[TimedKey, ...] = ()
+    background_focus: bool = False
+
+    def input_options(self) -> dict[str, bool]:
+        """腳本檔與各執行入口共用的模式設定。舊模式保留原有欄位。"""
+        options = {
+            "game_input_mode": self.game_input_mode,
+            "window_message_mode": self.window_message_mode,
+            "scan_pulse_mode": self.scan_pulse_mode,
+            "background_mode": self.background_mode,
+        }
+        if self.background_focus:
+            options["background_focus"] = True
+        return options
 
 
 @dataclass(frozen=True)
@@ -641,7 +654,7 @@ def _validate_settings(data: Any) -> ScriptSettings:
     if not isinstance(data, dict):
         _err("settings 必須是 JSON 物件")
     allowed = {"speed", "repeat", "humanize_jitter_pct", "game_input_mode",
-               "window_message_mode", "scan_pulse_mode", "background_mode",
+               "window_message_mode", "scan_pulse_mode", "background_mode", "background_focus",
                "window_retry", "window_retry_interval_ms", "hotkey", "chat_reply", "sequence_input",
                "timed_keys"}
     _check_no_extra(data, "settings", allowed)
@@ -664,6 +677,11 @@ def _validate_settings(data: Any) -> ScriptSettings:
     background = data.get("background_mode", defaults.background_mode)
     if not isinstance(background, bool):
         _err("settings.background_mode 必須是布林值")
+    background_focus = data.get("background_focus", defaults.background_focus)
+    if not isinstance(background_focus, bool):
+        _err("settings.background_focus 必須是布林值")
+    if background_focus and not background:
+        _err("settings.background_focus 必須搭配 background_mode=true")
     # 手寫 JSON 只指定任一相容模式=true 時，自動關閉預設為 true 的 game mode；
     # 序列化仍寫出模式旗標。明確同時開啟多個模式則拒絕，避免語意不確定。
     non_game_mode = window_message or scan_pulse or background
@@ -694,6 +712,7 @@ def _validate_settings(data: Any) -> ScriptSettings:
     return ScriptSettings(timed_keys=timed, speed=float(speed), repeat=repeat, humanize_jitter_pct=jitter,
                           game_input_mode=game, window_message_mode=window_message,
                           scan_pulse_mode=scan_pulse, background_mode=background,
+                          background_focus=background_focus,
                           window_retry=retry,
                           window_retry_interval_ms=interval, hotkey=hotkey,
                           sequence_input=(sequence_config_from_dict(data["sequence_input"])
@@ -728,10 +747,7 @@ def script_to_dict(script: Script) -> dict:
                           "app_name": script.target_window.app_name},
         "settings": {"speed": s.speed, "repeat": s.repeat,
                      "humanize_jitter_pct": s.humanize_jitter_pct,
-                     "game_input_mode": s.game_input_mode,
-                     "window_message_mode": s.window_message_mode,
-                     "scan_pulse_mode": s.scan_pulse_mode,
-                     "background_mode": s.background_mode,
+                     **s.input_options(),
                      "window_retry": s.window_retry,
                      "window_retry_interval_ms": s.window_retry_interval_ms,
                      "hotkey": s.hotkey,

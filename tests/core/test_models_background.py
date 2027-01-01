@@ -97,3 +97,26 @@ def test_capture_window_region_prefers_capture_window_and_supports_duck_typed_ca
     c2 = DuckCap()
     assert capture_window_region(c2, win, [5, 6, 30, 40]) is img
     assert c2.rect == Rect(30, 52, 60, 80)
+
+
+def test_background_focus_is_opt_in_and_round_trips():
+    for old in ({}, {"background_mode": True}, {"background_focus": False}):
+        original = script_from_dict(_base_script(old))
+        assert not original.settings.background_focus
+        assert "background_focus" not in script_to_dict(original)["settings"]
+    new = script_from_dict(_base_script({"background_mode": True, "background_focus": True}))
+    assert new.settings.background_focus and not new.settings.game_input_mode
+    encoded = script_to_dict(new)
+    assert encoded["settings"]["background_focus"] is True
+    assert script_from_dict(encoded) == new
+
+
+@pytest.mark.parametrize("settings", [
+    {"background_focus": True},
+    {"background_mode": False, "background_focus": True},
+    {"background_mode": True, "background_focus": 1},
+    {"background_mode": True, "background_focus": "false"},
+])
+def test_background_focus_invalid_settings(settings):
+    with pytest.raises(ScriptValidationError, match="background_focus"):
+        script_from_dict(_base_script(settings))

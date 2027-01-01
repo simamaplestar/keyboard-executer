@@ -51,11 +51,7 @@ class RunController:
         self._stop_event = stop_event
 
         def job(progress):
-            platform = self._get_platform(
-                game_input_mode=script.settings.game_input_mode,
-                window_message_mode=script.settings.window_message_mode,
-                scan_pulse_mode=script.settings.scan_pulse_mode,
-                background_mode=script.settings.background_mode)
+            platform = self._get_platform(**script.settings.input_options())
             extra = {}
             guard = self._start_guard(
                 stop_event, background_mode=script.settings.background_mode)
@@ -81,6 +77,7 @@ class RunController:
                         except Exception:
                             pass  # 守護收尾失敗不影響回放結果
         job.background_mode = script.settings.background_mode
+        job.background_focus = script.settings.background_focus
         return job
 
     def stop(self) -> None:

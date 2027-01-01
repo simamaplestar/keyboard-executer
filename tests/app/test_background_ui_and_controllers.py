@@ -553,3 +553,66 @@ def test_main_window_run_script_logs_background_stop_message_without_corner_fail
         assert "開始回放：前景腳本（F8 或滑鼠甩到螢幕左上角可緊急停止）" in fg_log
     finally:
         window.close()
+
+
+def test_background_focus_editor_roundtrip_and_switching(qapp, tmp_path):
+    storage = ScriptStorage(tmp_path)
+    model = ScriptEditorModel.new("相容")
+    model.insert(0, {"type": "delay", "ms": 200})
+    dialog = ScriptEditorDialog(model, storage, platform_name="win32")
+    try:
+        index = dialog.input_mode_combo.findData("background_focus")
+        assert index >= 0
+        assert "背景相容模式" in dialog.input_mode_combo.itemText(index)
+        dialog.title_edit.setText("測試視窗")
+        dialog.input_mode_combo.setCurrentIndex(index)
+        dialog._on_save()
+    finally:
+        dialog.close()
+    saved = storage.load("相容")
+    assert saved.settings.background_mode and saved.settings.background_focus
+    assert "背景相容模式" in summary_for_script(storage, "相容")
+    for mode in ("background", "normal", "window_message", "scan_pulse", "game"):
+        model = ScriptEditorModel(saved)
+        assert model.input_mode == "background_focus"
+        model.set_input_mode(mode)
+        assert not model.to_script().settings.background_focus
+        assert model.to_script().settings.background_mode == (mode == "background")
+    model.set_input_mode("background_focus")
+    model.set_game_input_mode(True)
+    assert not model.to_script().settings.background_focus
+    mac = ScriptEditorDialog(ScriptEditorModel(saved), storage, platform_name="darwin")
+    try:
+        assert mac.input_mode_combo.findData("background_focus") == -1
+        mac._on_save()
+    finally:
+        mac.close()
+    assert not storage.load("相容").settings.background_focus
+
+
+def test_background_focus_reaches_gui_and_cli_play(tmp_path, capsys):
+    storage = ScriptStorage(tmp_path)
+    storage.save(script_from_dict({
+        "name": "相容", "target_window": {"title_pattern": "測試視窗"},
+        "settings": {"background_mode": True, "background_focus": True},
+        "actions": [{"type": "delay", "ms": 10}],
+    }))
+    options = []
+
+    def make_platform(**kwargs):
+        options.append(kwargs)
+        window = WindowInfo(1, "測試視窗", "test", 0, 0, 200, 200, False)
+        return Platform(FakeInputBackend(), FakeWindowManager([window]), background_mode=True)
+
+    from keyboard_executor.core.player import Player
+    controller = RunController(storage, object(), get_platform=make_platform,
+                               player_factory=Player, hook_factory=FakeInputHook)
+    job = controller.build_job("相容")
+    assert job.background_mode and job.background_focus
+    assert job(lambda _: None).ok
+    assert cli.main(["play", "相容", "--dir", str(tmp_path)], check_permissions=lambda: True,
+                    get_platform=make_platform, guard_starter=lambda p: None) == 0
+    assert "背景相容模式" in capsys.readouterr().out
+    assert len(options) == 2
+    assert all(o["background_mode"] and o["background_focus"] and not o["game_input_mode"]
+               for o in options)

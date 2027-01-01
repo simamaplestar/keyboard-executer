@@ -62,6 +62,8 @@ def summary_for_script(storage, name: str) -> str:
     target = script.target_window.title_pattern or script.target_window.app_name
     repeat = "無限" if script.settings.repeat == -1 else f"{script.settings.repeat} 次"
     bg = "，背景模式" if script.settings.background_mode else ""
+    if script.settings.background_focus:
+        bg = "，背景相容模式"
     return (f"腳本「{script.name}」：{len(script.actions)} 個步驟，"
             f"目標視窗 {target}，重複 {repeat}{bg}")
 

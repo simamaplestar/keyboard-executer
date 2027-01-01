@@ -110,11 +110,12 @@ class ScriptEditorModel:
             self._settings["window_message_mode"] = False
             self._settings["scan_pulse_mode"] = False
             self._settings["background_mode"] = False
+            self._settings["background_focus"] = False
 
     @property
     def input_mode(self) -> str:
         if bool(self._settings.get("background_mode", False)):
-            return "background"
+            return "background_focus" if self._settings.get("background_focus") else "background"
         if bool(self._settings.get("window_message_mode", False)):
             return "window_message"
         if bool(self._settings.get("scan_pulse_mode", False)):
@@ -122,12 +123,14 @@ class ScriptEditorModel:
         return "game" if self.game_input_mode else "normal"
 
     def set_input_mode(self, mode: str) -> None:
-        if mode not in {"normal", "game", "window_message", "scan_pulse", "background"}:
+        if mode not in {"normal", "game", "window_message", "scan_pulse",
+                        "background", "background_focus"}:
             raise ValueError(f"未知的輸入模式: {mode}")
         self._settings["game_input_mode"] = mode == "game"
         self._settings["window_message_mode"] = mode == "window_message"
         self._settings["scan_pulse_mode"] = mode == "scan_pulse"
-        self._settings["background_mode"] = mode == "background"
+        self._settings["background_mode"] = mode in {"background", "background_focus"}
+        self._settings["background_focus"] = mode == "background_focus"
 
     @property
     def hotkey(self) -> str:

@@ -306,17 +306,14 @@ def main(argv: list[str] | None = None, *,
         print(f"腳本載入失敗：{e}", file=sys.stderr)
         return 1
 
-    platform = get_platform(
-        game_input_mode=script.settings.game_input_mode,
-        window_message_mode=script.settings.window_message_mode,
-        scan_pulse_mode=script.settings.scan_pulse_mode,
-        background_mode=script.settings.background_mode)
+    platform = get_platform(**script.settings.input_options())
     data_dir = data_root
     player = player_factory(platform, storage=storage,
                             templates=TemplateStore(data_dir).load_template)
     guard = guard_starter(player)
     if script.settings.background_mode:
-        print(f"開始回放：{script.name}（背景模式已停用滑鼠左上角停止，請使用 F10 或 Ctrl+C 停止）")
+        mode = "背景相容模式" if script.settings.background_focus else "背景模式"
+        print(f"開始回放：{script.name}（{mode}已停用滑鼠左上角停止，請使用 F10 或 Ctrl+C 停止）")
     else:
         print(f"開始回放：{script.name}（F10 或滑鼠甩到螢幕左上角可緊急停止；Ctrl+C 亦可）")
     try:

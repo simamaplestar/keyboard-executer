@@ -1240,11 +1240,16 @@ class ScriptEditorDialog(QDialog):
             self.input_mode_combo.addItem(
                 "背景模式（視窗訊息＋背景截圖；不可最小化）",
                 "background")
+            self.input_mode_combo.addItem(
+                "背景相容模式（視窗被蓋住時仍可收鍵，不可最小化）",
+                "background_focus")
             self.input_mode_combo.setToolTip(
                 "前景訊息相容模式只在目標視窗位於前景時送出鍵盤訊息；"
                 "掃描碼脈衝模式會把長按拆成反覆按下/放開，用於一般、遊戲與前景訊息模式仍收不到部分方向鍵時；"
                 "背景模式透過視窗訊息與背景視窗截圖在背景執行，目標視窗可被其他視窗蓋住但不可最小化，"
-                "且需目標程式接受標準背景訊息與擷取（執行時會自動停用滑鼠左上角緊急停止）。")
+                "且需目標程式接受標準背景訊息與擷取。\n"
+                "背景有畫面卻收不到按鍵時，可試背景相容模式。它會設定目標視窗自己的鍵盤焦點，"
+                "讓你繼續在前景打字。兩種背景模式都請用緊急停止熱鍵，滑鼠左上角停止會停用。")
         self.input_mode_combo.setCurrentIndex(
             max(0, self.input_mode_combo.findData(model.input_mode)))
         input_row.addWidget(self.input_mode_combo, 1)

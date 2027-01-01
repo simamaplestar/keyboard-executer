@@ -158,3 +158,21 @@ def test_win32_factory_background_and_foreground_wiring_cross_platform(monkeypat
     assert isinstance(fg_plat.input_backend, Win32InputBackend)
     assert fg_plat.input_backend._background_mode is False
     assert isinstance(fg_plat.screen_capture, MssScreenCapture)
+
+
+def test_background_focus_rejects_foreground_and_macos():
+    with pytest.raises(ValueError, match="背景"):
+        get_platform(background_focus=True, _sys_platform="win32")
+    with pytest.raises(RuntimeError, match="Windows"):
+        get_platform(background_focus=True, background_mode=True, _sys_platform="darwin")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="僅在 Windows 驗證")
+def test_win32_background_focus_preserves_capture_and_avoids_global_input():
+    from keyboard_executor.platforms.win32.capture import Win32WindowScreenCapture
+
+    platform = get_platform(background_focus=True, background_mode=True)
+    assert platform.background_mode and isinstance(platform.screen_capture, Win32WindowScreenCapture)
+    backend = platform.input_backend
+    assert backend._background_focus and not backend.requires_foreground
+    assert backend._kb is None and backend._mouse is None and backend._pdi is None

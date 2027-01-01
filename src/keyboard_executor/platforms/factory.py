@@ -26,9 +26,12 @@ def get_platform(game_input_mode: bool = False, window_message_mode: bool = Fals
                  scan_pulse_mode: bool = False,
                  background_mode: bool = False,
                  ocr_lang: str | None = None,
-                 _sys_platform: str | None = None) -> Platform:
+                 _sys_platform: str | None = None, *,
+                 background_focus: bool = False) -> Platform:
     # Retain the old argument for settings/callers, not model selection.
     del ocr_lang
+    if background_focus and not background_mode:
+        raise ValueError("背景相容模式必須搭配背景模式")
     if sum((
         bool(game_input_mode),
         bool(window_message_mode),
@@ -55,7 +58,8 @@ def get_platform(game_input_mode: bool = False, window_message_mode: bool = Fals
                 game_input_mode=game_input_mode,
                 window_message_mode=window_message_mode,
                 scan_pulse_mode=scan_pulse_mode,
-                background_mode=background_mode),
+                background_mode=background_mode,
+                background_focus=background_focus),
             window_manager=PywinctlWindowManager(force_foreground=force_foreground),
             screen_capture=screen_capture,
             ocr_engine=RapidOcrEngine(),

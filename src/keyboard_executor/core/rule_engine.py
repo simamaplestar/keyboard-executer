@@ -209,13 +209,7 @@ class RuleEngine:
         if trig.type == "run_script":
             script = self._storage.load(trig.script_name)
             if self._platform_factory is not None:
-                s = script.settings
-                target_platform = self._platform_factory(
-                    game_input_mode=s.game_input_mode,
-                    window_message_mode=s.window_message_mode,
-                    scan_pulse_mode=s.scan_pulse_mode,
-                    background_mode=s.background_mode,
-                )
+                target_platform = self._platform_factory(**script.settings.input_options())
             else:
                 target_platform = self._platform
             player = self._player_factory(target_platform, storage=self._storage,

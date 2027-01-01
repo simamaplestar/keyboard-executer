@@ -361,6 +361,9 @@ class Win32InputBackend(PynputInputBackend):
             raise RuntimeError(error)
 
     def _post_bg_key(self, vk: int, down: bool) -> None:
+        if self._background_focus and not down and vk not in self._bg_held:
+            # 取消未送達的按鍵時沒有原接收視窗，不能重新查找並誤送放鍵。
+            return
         releasing = not down and vk in self._bg_held
         if releasing:
             target = self._bg_held.pop(vk)
@@ -369,7 +372,9 @@ class Win32InputBackend(PynputInputBackend):
                 return
         else:
             self._require_bg_hwnd(allow_minimized=False)
-            if down and vk in self._bg_held and self._user32.IsWindow(self._bg_held[vk]):
+            # 相容模式的重複訊息只准送到原接收視窗，由 ensure 驗證。
+            if (down and vk in self._bg_held
+                    and (self._focus is not None or self._user32.IsWindow(self._bg_held[vk]))):
                 target = self._bg_held[vk]
             else:
                 target = self._resolve_keyboard_target()

@@ -6,6 +6,7 @@ import threading
 from ctypes import wintypes as w
 
 _GW_HWNDPREV = 3
+_LSFW_LOCK, _LSFW_UNLOCK = 1, 2
 # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER
 _RESTORE_ORDER = 0x0001 | 0x0002 | 0x0010 | 0x0200
 
@@ -27,6 +28,7 @@ def configure_focus_api(user32) -> None:
         (user32.GetFocus, w.HWND, []),
         (user32.GetActiveWindow, w.HWND, []),
         (user32.SetFocus, w.HWND, [w.HWND]),
+        (user32.LockSetForegroundWindow, w.BOOL, [w.UINT]),
         (user32.GetWindow, w.HWND, [w.HWND, w.UINT]),
         (user32.SetWindowPos, w.BOOL, [w.HWND, w.HWND, w.INT, w.INT, w.INT, w.INT, w.UINT]),
         (user32.IsChild, w.BOOL, [w.HWND, w.HWND]),
@@ -99,6 +101,24 @@ class BackgroundFocus:
             return
         self._change(target, front, release=True)
 
+    def _acquire(self, target: int, front) -> None:
+        # SetFocus 也可能啟用整個視窗。單靠事後檢查擋不住已發生的前景切換。
+        # 只在設定焦點這個呼叫期間保護前景，絕不跨越按鍵、等待或回放。
+        u = self._u
+        if not u.LockSetForegroundWindow(_LSFW_LOCK):
+            raise RuntimeError("Windows 無法保護前景視窗，請從 Keyboard Executor 主視窗按「執行」")
+        try:
+            if self._front() != front:
+                raise RuntimeError("前景焦點正在切換，已停止設定背景焦點")
+            # SetFocus 回傳舊焦點，原本沒有焦點時 NULL 也可能表示成功。
+            u.SetFocus(target)
+            if u.GetFocus() != target:
+                raise RuntimeError("目標視窗無法設定背景鍵盤焦點")
+            self._owned = target
+        finally:
+            if not u.LockSetForegroundWindow(_LSFW_UNLOCK):
+                raise RuntimeError("前景保護已變更或無法解除，已停止傳送")
+
     def _change(self, target: int, front, *, release: bool) -> None:
         u = self._u
         worker = threading.get_native_id()
@@ -118,16 +138,13 @@ class BackgroundFocus:
             if release:
                 if u.GetFocus() != target:
                     return
-                desired = None
+                u.SetFocus(None)
+                if u.GetFocus() is not None:
+                    raise RuntimeError("無法釋放目標視窗的背景鍵盤焦點")
             else:
                 if u.GetFocus() not in (None, self._owned):
                     raise RuntimeError("目標程式已有其他鍵盤焦點")
-                desired = target
-            # SetFocus 回傳舊焦點，原本沒有焦點時 NULL 也可能表示成功。
-            u.SetFocus(desired)
-            if u.GetFocus() != desired:
-                raise RuntimeError("目標視窗無法設定背景鍵盤焦點")
-            self._owned = desired
+                self._acquire(target, front)
         finally:
             if not u.AttachThreadInput(worker, tid, False):
                 raise RuntimeError("無法分離背景視窗的輸入佇列")

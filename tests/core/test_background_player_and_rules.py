@@ -2,6 +2,7 @@ import logging
 
 import cv2
 import numpy as np
+import pytest
 
 from keyboard_executor.core.models import rule_from_dict, script_from_dict
 from keyboard_executor.core.player import TAP_HOLD_MS, Player, PlayResult
@@ -379,7 +380,8 @@ def test_rule_engine_background_capture_fails_closed_when_platform_unsupported(c
     assert "背景模式目前僅支援 Windows" in caplog.text
 
 
-def test_rule_engine_run_script_builds_script_platform_from_platform_factory():
+@pytest.mark.parametrize("background_focus", [False, True])
+def test_rule_engine_run_script_builds_script_platform_from_platform_factory(background_focus):
     win = _win(title="遊戲", is_active=False)
     fg_cap = FakeScreenCapture(supports_bg=False)
     ocr = FakeOcrEngine(boxes=[TextBox(text="斷線", x=0, y=0, width=10, height=10, confidence=0.9)])
@@ -414,7 +416,7 @@ def test_rule_engine_run_script_builds_script_platform_from_platform_factory():
     bg_script = script_from_dict({
         "name": "背景重連",
         "target_window": {"title_pattern": "遊戲"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": background_focus},
         "actions": [{"type": "key_press", "key": "enter"}],
     })
     rule = rule_from_dict({
@@ -438,6 +440,7 @@ def test_rule_engine_run_script_builds_script_platform_from_platform_factory():
         "window_message_mode": False,
         "scan_pulse_mode": False,
         "background_mode": True,
+        **({"background_focus": True} if background_focus else {}),
     }]
     assert seen_platforms == [bg_platform]
 
