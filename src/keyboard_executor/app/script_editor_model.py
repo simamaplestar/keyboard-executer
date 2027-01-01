@@ -16,6 +16,7 @@ from keyboard_executor.core.chat_reply_config import (
 )
 from keyboard_executor.core.models import (
     Script,
+    ScriptSettings,
     action_from_dict,
     action_label,
     action_to_dict,
@@ -72,8 +73,7 @@ class ScriptEditorModel:
         obj._original_name = None          # 新腳本：無舊名可刪
         obj._target_window = {"title_pattern": None, "app_name": None}
         obj._settings = {"speed": 1.0, "repeat": 1, "humanize_jitter_pct": 0,
-                         "game_input_mode": True, "window_message_mode": False,
-                         "scan_pulse_mode": False, "background_mode": False,
+                         **ScriptSettings.for_new_script().input_options(),
                          "window_retry": 0,
                          "window_retry_interval_ms": 1000, "hotkey": ""}
         obj._actions = []
@@ -102,7 +102,7 @@ class ScriptEditorModel:
 
     @property
     def game_input_mode(self) -> bool:
-        return bool(self._settings.get("game_input_mode", True))
+        return self._settings["game_input_mode"]
 
     def set_game_input_mode(self, on: bool) -> None:
         self._settings["game_input_mode"] = on

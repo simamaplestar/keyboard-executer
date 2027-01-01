@@ -106,7 +106,7 @@ def test_player_background_mode_skips_activate_binds_target_and_uses_capture_win
     script = script_from_dict({
         "name": "背景測試",
         "target_window": {"title_pattern": "遊戲"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": False},
         "actions": [
             {"type": "key_press", "key": "a"},
             {"type": "mouse_click", "x": 15, "y": 25},
@@ -165,7 +165,7 @@ def test_player_background_mode_aborts_when_window_minimized():
     script = script_from_dict({
         "name": "最小化測試",
         "target_window": {"title_pattern": "遊戲"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": False},
         "actions": [{"type": "key_press", "key": "a"}],
     })
     res_acquire = Player(platform).play(script)
@@ -189,7 +189,7 @@ def test_player_background_mode_aborts_when_window_minimized():
     script2 = script_from_dict({
         "name": "中途最小化鍵盤",
         "target_window": {"title_pattern": "遊戲"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": False},
         "actions": [
             {"type": "key_press", "key": "a"},
             {"type": "key_press", "key": "b"},
@@ -216,7 +216,7 @@ def test_player_background_mode_aborts_when_window_minimized():
     script3 = script_from_dict({
         "name": "中途最小化滑鼠",
         "target_window": {"title_pattern": "遊戲"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": False},
         "actions": [
             {"type": "key_press", "key": "a"},
             {"type": "mouse_click", "x": 10, "y": 20},
@@ -245,7 +245,7 @@ def test_player_background_run_script_inherits_background_warns_on_mismatch_and_
     main = script_from_dict({
         "name": "背景主腳本",
         "target_window": {"title_pattern": "主遊戲"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": False},
         "actions": [
             {"type": "run_script", "script_name": "前景子腳本"},
             {"type": "key_press", "key": "a"},
@@ -272,6 +272,7 @@ def test_player_foreground_mode_still_activates():
     platform = Platform(input_backend=backend, window_manager=wm, background_mode=False)
     script = script_from_dict({
         "name": "前景腳本",
+        "settings": {"background_mode": False},
         "target_window": {"title_pattern": "前景視窗"},
         "actions": [{"type": "key_press", "key": "a"}],
     })
@@ -440,7 +441,7 @@ def test_rule_engine_run_script_builds_script_platform_from_platform_factory(bac
         "window_message_mode": False,
         "scan_pulse_mode": False,
         "background_mode": True,
-        **({"background_focus": True} if background_focus else {}),
+        "background_focus": background_focus,
     }]
     assert seen_platforms == [bg_platform]
 
@@ -474,7 +475,7 @@ def test_player_background_mode_sequence_pause_allows_unfocused_and_aborts_when_
         "name": "順序背景",
         "target_window": {"title_pattern": "遊戲"},
         "settings": {
-            "background_mode": True,
+            "background_mode": True, "background_focus": False,
             "sequence_input": {"enabled": True, "mode": "panel", "panel_region": [0, 0, 50, 50]},
         },
         "actions": [{"type": "mouse_click", "x": 10, "y": 20}],
@@ -546,7 +547,7 @@ def test_player_background_mode_aborts_on_minimize_in_visual_action_and_sub_retu
     script = script_from_dict({
         "name": "視覺最小化",
         "target_window": {"title_pattern": "遊戲"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": False},
         "actions": [
             {"type": "key_press", "key": "a"},
             {"type": "wait_text", "pattern": "完成", "timeout_ms": 5000},
@@ -573,13 +574,13 @@ def test_player_background_mode_aborts_on_minimize_in_visual_action_and_sub_retu
     sub = script_from_dict({
         "name": "子",
         "target_window": {"title_pattern": "子"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": False},
         "actions": [{"type": "key_press", "key": "b"}],
     })
     main = script_from_dict({
         "name": "主",
         "target_window": {"title_pattern": "主"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": False},
         "actions": [
             {"type": "run_script", "script_name": "子"},
             {"type": "key_press", "key": "a"},
@@ -600,7 +601,7 @@ def test_player_foreground_run_script_warns_when_sub_script_is_background(caplog
     sub = script_from_dict({
         "name": "背景子腳本",
         "target_window": {"title_pattern": "子目標"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": False},
         "actions": [{"type": "key_press", "key": "b"}],
     })
     main = script_from_dict({
@@ -752,7 +753,7 @@ def test_player_background_direction_combo_and_hold_combo_release_held_keys_on_m
     ).play(script_from_dict({
         "name": "方向組合最小化",
         "target_window": {"title_pattern": "背景遊戲"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": False},
         "actions": [{"type": "key_combo", "keys": ["down", "space"]}],
     }))
     assert res_dir.ok is False
@@ -776,6 +777,7 @@ def test_player_background_direction_combo_and_hold_combo_release_held_keys_on_m
         sleep=lambda _s: None,
     ).play(script_from_dict({
         "name": "方向組合隔離",
+        "settings": {"background_mode": False},
         "target_window": {"title_pattern": "前景"},
         "actions": [{"type": "key_combo", "keys": ["left", "down", "space"]}],
     }))
@@ -808,7 +810,7 @@ def test_player_background_direction_combo_and_hold_combo_release_held_keys_on_m
     ).play(script_from_dict({
         "name": "長按組合最小化1",
         "target_window": {"title_pattern": "背景遊戲"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": False},
         "actions": [{"type": "key_combo", "keys": ["ctrl", "a"], "hold_ms": 200}],
     }))
     assert res_hold_down.ok is False
@@ -836,7 +838,7 @@ def test_player_background_direction_combo_and_hold_combo_release_held_keys_on_m
     ).play(script_from_dict({
         "name": "長按組合最小化2",
         "target_window": {"title_pattern": "背景遊戲"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": False},
         "actions": [{"type": "key_combo", "keys": ["ctrl", "a"], "hold_ms": 200}],
     }))
     assert res_hold_mid.ok is True
@@ -932,7 +934,7 @@ def test_player_background_mode_fails_closed_when_capture_unsupported():
             script_from_dict({
                 "name": "拒絕非背景截圖",
                 "target_window": {"title_pattern": "遊戲"},
-                "settings": {"background_mode": True},
+                "settings": {"background_mode": True, "background_focus": False},
                 "actions": [action],
             })
         )
@@ -991,6 +993,7 @@ def test_background_focus_requires_compatible_backend_before_activating(entry, c
     else:
         top = script_from_dict({
             "name": "主", "target_window": {"title_pattern": "主視窗"},
+            "settings": {"background_mode": False},
             "actions": [{"type": "run_script", "script_name": "相容"}],
         }) if entry == "nested" else target
         result = Player(platform, storage=storage).play(top)

@@ -21,8 +21,7 @@ def make_platform():
 
 def make_script(actions, settings=None, name="測試"):
     data = {"name": name, "target_window": {"title_pattern": "記事本"}, "actions": actions}
-    if settings:
-        data["settings"] = settings
+    data["settings"] = {"background_mode": False, **(settings or {})}
     return script_from_dict(data)
 
 
@@ -175,8 +174,10 @@ def test_run_script_reactivates_parent_window():
     platform = Platform(input_backend=backend, window_manager=manager)
 
     sub = script_from_dict({"name": "子", "target_window": {"title_pattern": "子視窗"},
+                            "settings": {"background_mode": False},
                             "actions": [{"type": "text_input", "text": "b"}]})
     main = script_from_dict({"name": "主", "target_window": {"title_pattern": "主視窗"},
+                             "settings": {"background_mode": False},
                              "actions": [{"type": "run_script", "script_name": "子"},
                                          {"type": "text_input", "text": "a"}]})
     result = Player(platform, storage=DictStorage([sub])).play(main)

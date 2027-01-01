@@ -61,6 +61,7 @@ def test_one_second_monitor_starts_ai_inside_long_action_and_sends_after_release
     session._platform.ocr_engine.recognize = read
     backend.type_text = type_reply
     script = script_from_dict({"name": "long", "target_window": {"title_pattern": win.title},
+                               "settings": {"background_mode": False},
                                "actions": [action, {"type": "key_press", "key": "b"}]})
     player = Player(session._platform, stop_event=stop, sleep=long_action,
                     on_action_boundary=session)
@@ -193,6 +194,7 @@ def test_slow_monitor_scan_does_not_overlap_or_delay_loop_keys_and_stop():
     session._platform.ocr_engine.recognize = read
     backend.key_press = key
     script = script_from_dict({"name": "loop", "target_window": {"title_pattern": win.title},
+                               "settings": {"background_mode": False},
                                "actions": [{"type": "loop", "count": -1, "actions": [
                                    {"type": "key_press", "key": "a"},
                                    {"type": "delay", "ms": 10}]}]})

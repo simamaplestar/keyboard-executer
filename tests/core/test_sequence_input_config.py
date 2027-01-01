@@ -12,7 +12,7 @@ def config_data():
 
 def script_data():
     return dict(name="順序輸入", target_window={"title_pattern": "記事本"},
-                settings={"sequence_input": config_data()},
+                settings={"background_mode": False, "sequence_input": config_data()},
                 actions=[{"type": "key_press", "key": "a"}])
 
 

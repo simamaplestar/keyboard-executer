@@ -35,6 +35,7 @@ def test_slow_chat_ocr_does_not_block_player(blocked_scan, operation):
     backend.key_press = press
     script = script_from_dict({
         "name": "慢速聊天辨識", "target_window": {"title_pattern": win.title},
+        "settings": {"background_mode": False},
         "actions": [{"type": "loop", "count": -1, "actions": [
             {"type": "key_press", "key": "a"}, {"type": "delay", "ms": 5}]}],
     })
@@ -84,6 +85,7 @@ def test_script_keeps_playing_until_background_reply_is_ready():
     backend.key_press, backend.type_text = key_press, reply
     script = script_from_dict({
         "name": "背景產生回覆", "target_window": {"title_pattern": win.title},
+        "settings": {"background_mode": False},
         "actions": [{"type": "loop", "count": -1, "actions": [
             {"type": "key_press", "key": "a"}, {"type": "delay", "ms": 5}]}],
     })

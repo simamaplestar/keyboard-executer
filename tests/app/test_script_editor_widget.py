@@ -663,14 +663,15 @@ def test_script_editor_stays_open_on_validation_failure(qapp, tmp_path):
     assert "儲存失敗" in dialog.status_label.text()
 
 
-def test_input_mode_combo_defaults_to_game_and_saves_scan_pulse(qapp, tmp_path):
+def test_input_mode_combo_defaults_to_background_focus_and_saves_scan_pulse(qapp, tmp_path, monkeypatch):
     storage = ScriptStorage(tmp_path)
-    model = ScriptEditorModel.new("遊戲腳本")
+    with monkeypatch.context() as patch:
+        patch.setattr("sys.platform", "win32")
+        model = ScriptEditorModel.new("遊戲腳本")
     model.insert(len(model), {"type": "key_press", "key": "a"})
     dialog = ScriptEditorDialog(model, storage, platform_name="win32")
-    assert dialog.input_mode_combo.currentData() == "game"  # 新腳本預設遊戲模式
-    assert [dialog.input_mode_combo.itemData(i) for i in range(4)] == [
-        "normal", "game", "window_message", "scan_pulse"]
+    assert dialog.input_mode_combo.currentData() == "background_focus"
+    assert "預設" in dialog.input_mode_combo.currentText()
     dialog.name_edit.setText("遊戲腳本")
     dialog.title_edit.setText("記事本")
     dialog.input_mode_combo.setCurrentIndex(
@@ -680,6 +681,7 @@ def test_input_mode_combo_defaults_to_game_and_saves_scan_pulse(qapp, tmp_path):
     assert saved.game_input_mode is False
     assert saved.window_message_mode is False
     assert saved.scan_pulse_mode is True
+    assert not saved.background_mode and not saved.background_focus
 
 
 def test_editor_has_hotkey_field_reflecting_model(qapp, tmp_path):

@@ -14,6 +14,7 @@ APP_MANUAL = """\
   全部停止或 Discord 通知。監看與腳本執行彼此獨立。
 - 每個腳本可設啟動快捷鍵（設定於腳本編輯器）；緊急停止熱鍵可在設定頁改。
 - Windows 腳本可選一般、遊戲、前景訊息相容、掃描碼脈衝、背景模式（background_mode）和背景相容模式，共六種鍵盤輸入模式。
+  新腳本和舊版背景腳本預設使用背景相容模式，已選定的前景模式會保留。macOS 新腳本使用標準輸入。
   前景訊息模式只在前景送 WM_KEYDOWN/WM_KEYUP，脈衝模式會反覆送掃描碼按下/放開（用來測試方向鍵相容性）；
   背景模式僅限 Windows，使用 PostMessageW 與 PrintWindow 在不搶焦點的情況下執行輸入與畫面辨識
   （目標視窗可被其他視窗蓋住，但不可最小化，且需目標程式在失焦時接受標準 Win32 訊息與背景擷取；
@@ -118,15 +119,16 @@ loop（count -1 或 N）裡，下面序號是 loop.actions 內的序號：
 
 ### 腳本設定 settings（可省略）
 {"repeat": -1 無限或 >=1, "hotkey": 啟動熱鍵（例如 "f7"）,
- "game_input_mode": 布林, "window_message_mode": 可選布林,
+ "game_input_mode": 可選布林, "window_message_mode": 可選布林,
  "scan_pulse_mode": 可選布林, "background_mode": 可選布林（僅 Windows；四種模式至多擇一為 true）,
  "background_focus": 可選布林（背景相容模式，必須同時設定 background_mode=true）,
  "humanize_jitter_pct": 0~100（時間隨機抖動）, "speed": 倍速,
  "timed_keys": [{"key": "f1", "interval_sec": 120, "hold_ms": 100}]（定時技能：每隔幾秒在
  動作之間自動按一次，buff／補飢餓度用；不要再在動作序列裡另外放這些鍵）}
-遊戲一般要 game_input_mode=true；若使用者需要在目標視窗被其他視窗蓋住（不可最小化）時於背景執行，
-才使用 background_mode=true（僅限 Windows，且取決於目標程式是否接受標準 Win32 背景訊息與 PrintWindow 擷取）。
-背景有畫面卻無法接收按鍵時，可選背景相容模式，額外設定 background_focus=true。
+新增腳本時若使用者未指定模式，請省略全部輸入模式欄位，讓程式套用平台預設。編輯既有腳本時保留使用者的選擇。
+Windows 背景相容模式設定 background_mode=true、background_focus=true。若明確要求一般背景模式，
+設定 background_mode=true、background_focus=false。視窗可被蓋住但不可最小化。
+僅在使用者指定前景遊戲模式時設定 game_input_mode=true。一般前景模式設定 game_input_mode=false 並關閉其他模式。
 AI 聊天自動回覆（chat_reply）與序列輸入（sequence_input）
 請引導使用者在腳本編輯器用介面設定，不要自己產生這兩段 JSON。
 

@@ -104,12 +104,13 @@ def test_summary_for_script_mentions_background_mode(tmp_path):
     storage.save(script_from_dict({
         "name": "前景",
         "target_window": {"title_pattern": "記事本"},
+        "settings": {"background_mode": False},
         "actions": [{"type": "key_press", "key": "a"}],
     }))
     storage.save(script_from_dict({
         "name": "背景",
         "target_window": {"title_pattern": "記事本"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": False},
         "actions": [{"type": "key_press", "key": "a"}],
     }))
 
@@ -178,7 +179,7 @@ def test_run_controller_background_mode_passes_flag_and_disables_corner_failsafe
     storage.save(script_from_dict({
         "name": "背景",
         "target_window": {"title_pattern": "記事本"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": False},
         "actions": [{"type": "key_press", "key": "a"}],
     }))
     storage.save(script_from_dict({
@@ -337,7 +338,7 @@ def test_cli_play_passes_background_mode_and_disables_corner_failsafe(tmp_path, 
     storage.save(script_from_dict({
         "name": "背景腳本",
         "target_window": {"title_pattern": "記事本"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": False},
         "actions": [{"type": "key_press", "key": "a"}],
     }))
 
@@ -494,7 +495,7 @@ def test_main_window_run_script_logs_background_stop_message_without_corner_fail
     storage.save(script_from_dict({
         "name": "背景腳本",
         "target_window": {"title_pattern": "記事本"},
-        "settings": {"background_mode": True},
+        "settings": {"background_mode": True, "background_focus": False},
         "actions": [{"type": "key_press", "key": "a"}],
     }))
     storage.save(script_from_dict({
@@ -590,14 +591,20 @@ def test_background_focus_editor_roundtrip_and_switching(qapp, tmp_path):
     assert not storage.load("相容").settings.background_focus
 
 
-def test_background_focus_reaches_gui_and_cli_play(tmp_path, capsys):
+@pytest.mark.parametrize("settings", [
+    {}, {"background_mode": True}, {"background_mode": True, "background_focus": True},
+])
+def test_background_focus_reaches_gui_and_cli_play(tmp_path, capsys, caplog, monkeypatch, settings):
     storage = ScriptStorage(tmp_path)
-    storage.save(script_from_dict({
-        "name": "相容", "target_window": {"title_pattern": "測試視窗"},
-        "settings": {"background_mode": True, "background_focus": True},
-        "actions": [{"type": "delay", "ms": 10}],
-    }))
+    with monkeypatch.context() as patch:
+        patch.setattr("sys.platform", "win32")
+        storage.save(script_from_dict({
+            "name": "相容", "target_window": {"title_pattern": "測試視窗"},
+            "settings": settings,
+            "actions": [{"type": "key_press", "key": "right", "hold_ms": 120}],
+        }))
     options = []
+    platforms = []
 
     class CompatibleInput(FakeInputBackend):
         background_focus_enabled = True
@@ -606,17 +613,24 @@ def test_background_focus_reaches_gui_and_cli_play(tmp_path, capsys):
     def make_platform(**kwargs):
         options.append(kwargs)
         window = WindowInfo(1, "測試視窗", "test", 0, 0, 200, 200, False)
-        return Platform(CompatibleInput(), FakeWindowManager([window]), background_mode=True)
+        platform = Platform(CompatibleInput(), FakeWindowManager([window]), background_mode=True)
+        platforms.append(platform)
+        return platform
 
     from keyboard_executor.core.player import Player
     controller = RunController(storage, object(), get_platform=make_platform,
                                player_factory=Player, hook_factory=FakeInputHook)
     job = controller.build_job("相容")
     assert job.background_mode and job.background_focus
-    assert job(lambda _: None).ok
+    with caplog.at_level(logging.INFO, logger="keyboard_executor"):
+        assert job(lambda _: None).ok
+    assert "背景相容模式已停用滑鼠左上角停止" in caplog.text
     assert cli.main(["play", "相容", "--dir", str(tmp_path)], check_permissions=lambda: True,
                     get_platform=make_platform, guard_starter=lambda p: None) == 0
     assert "背景相容模式" in capsys.readouterr().out
     assert len(options) == 2
     assert all(o["background_mode"] and o["background_focus"] and not o["game_input_mode"]
                for o in options)
+    for platform in platforms:
+        assert platform.window_manager.activated == []
+        assert platform.input_backend.calls == [("key_down", "right"), ("key_up", "right")]

@@ -54,7 +54,8 @@ class RunController:
             platform = self._get_platform(**script.settings.input_options())
             extra = {}
             guard = self._start_guard(
-                stop_event, background_mode=script.settings.background_mode)
+                stop_event, background_mode=script.settings.background_mode,
+                background_focus=script.settings.background_focus)
             try:
                 if sequence_enabled:
                     extra["on_action_boundary"] = self._sequence_factory(script, platform, stop_event, progress)
@@ -92,7 +93,8 @@ class RunController:
         self._get_platform = get_platform
         self._corner_failsafe = corner_failsafe
 
-    def _start_guard(self, stop_event, *, background_mode: bool = False):
+    def _start_guard(self, stop_event, *, background_mode: bool = False,
+                     background_focus: bool = False):
         """best-effort 緊急停止（鏡射 cli._start_play_guard）。"""
         effective_corner = False if background_mode else self._corner_failsafe
         try:
@@ -101,9 +103,10 @@ class RunController:
                                         corner_failsafe=effective_corner)
             guard.start()
             if background_mode:
+                mode = "背景相容模式" if background_focus else "背景模式"
                 logger.info(
-                    "緊急停止已啟用：熱鍵 %s（背景模式已停用滑鼠左上角停止，避免前景操作誤觸）",
-                    self._stop_key.upper())
+                    "緊急停止已啟用：熱鍵 %s（%s已停用滑鼠左上角停止，避免前景操作誤觸）",
+                    self._stop_key.upper(), mode)
             else:
                 logger.info("緊急停止已啟用：熱鍵 %s，或滑鼠甩到螢幕左上角",
                             self._stop_key.upper())

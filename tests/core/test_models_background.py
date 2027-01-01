@@ -34,10 +34,11 @@ def _base_rule(**extra):
     }
 
 
-def test_script_background_mode_defaults_false_and_round_trips():
-    s = script_from_dict(_base_script())
+def test_script_explicit_foreground_round_trips():
+    s = script_from_dict(_base_script({"background_mode": False}))
     assert s.settings.background_mode is False
     assert script_to_dict(s)["settings"]["background_mode"] is False
+    assert script_from_dict(script_to_dict(s)) == s
 
 
 def test_script_background_mode_omitting_game_mode_disables_game_mode():
@@ -99,16 +100,14 @@ def test_capture_window_region_prefers_capture_window_and_supports_duck_typed_ca
     assert c2.rect == Rect(30, 52, 60, 80)
 
 
-def test_background_focus_is_opt_in_and_round_trips():
-    for old in ({}, {"background_mode": True}, {"background_focus": False}):
-        original = script_from_dict(_base_script(old))
-        assert not original.settings.background_focus
-        assert "background_focus" not in script_to_dict(original)["settings"]
-    new = script_from_dict(_base_script({"background_mode": True, "background_focus": True}))
-    assert new.settings.background_focus and not new.settings.game_input_mode
-    encoded = script_to_dict(new)
-    assert encoded["settings"]["background_focus"] is True
-    assert script_from_dict(encoded) == new
+@pytest.mark.parametrize("focus", [False, True])
+def test_explicit_background_focus_round_trips(focus):
+    script = script_from_dict(_base_script({"background_mode": True, "background_focus": focus}))
+    assert script.settings.background_focus is focus
+    assert not script.settings.game_input_mode
+    encoded = script_to_dict(script)
+    assert encoded["settings"]["background_focus"] is focus
+    assert script_from_dict(encoded) == script
 
 
 @pytest.mark.parametrize("settings", [

@@ -175,6 +175,7 @@ def test_player_continues_during_background_repair_and_only_delivers_valid_reply
         assert action_release.wait(5)
 
     script = script_from_dict({"name": "背景修正", "target_window": {"title_pattern": win.title},
+                               "settings": {"background_mode": False},
                                "actions": [{"type": "delay", "ms": 15000},
                                            {"type": "key_press", "key": "b"}]})
     player = Player(session._platform, stop_event=stop, sleep=long_action,

@@ -12,13 +12,13 @@
 
 ## Global Constraints
 
-不變更原有模式、原腳本和舊版執行檔。不可切換前景或退回全域輸入。實機驗收遵守使用者授權，禁止自行擴大範圍。
+保留原有模式和舊版執行檔，不批次改寫腳本。不可切換前景或退回全域輸入。實機驗收遵守使用者授權，禁止自行擴大範圍。
 
 ## Review Focus
 
 1. 工作執行緒僅短暫連接目標，前景及其焦點不受影響。
 2. 異常、停止及換窗的放鍵、身分驗證與焦點復原。
-3. 拒絕不合法模式，舊設定原樣往返。
+3. 拒絕不合法模式，舊背景腳本載入時套用相容模式，明確指定的前景模式維持原樣。
 4. 編輯、執行、CLI 及規則引擎傳遞一致。
 5. Windows 實測與套件驗收，揭露未涵蓋範圍。
 
@@ -36,6 +36,7 @@
 **Files:** 修改 `src/keyboard_executor/` 下的 `core/models.py`、`platforms/factory.py`、`core/rule_engine.py`、`cli.py`、編輯器、列表及執行控制器，更新對應測試、`core/ai/manual.py`、`README.md` 和 `docs/usage-guide.md`。
 
 - [x] 撰寫設定往返、非法組合、編輯器切換和執行入口測試，先以 `python -m pytest -q -k background_focus` 確認缺少設定而失敗。
-- [x] 新增 `ScriptSettings.background_focus: bool = False`，選用時啟用背景模式，舊腳本省略新欄位。工廠將選項交給工作 1 的後端。
+- [x] 新增 `ScriptSettings.background_focus`，工廠將選項交給工作 1 的後端。Windows 預設啟用背景相容模式，手動選回一般背景模式則明寫 `false`。
+- [x] 驗證舊背景腳本、指定的前景選項、錄製、編輯器、AI 提案和命令列使用一致的模式，讀取舊檔不改寫內容。
 - [x] 加入模式選項、提示、摘要與操作說明。執行選定測試與 `python -m pytest -q`，提交通過的變更。
 - [x] 使用獨立輸出路徑打包 Windows 執行檔，確認封裝內容及啟動，驗證背景位移與前景焦點。記錄受限或未通過項目。

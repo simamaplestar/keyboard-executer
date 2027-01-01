@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -594,7 +595,7 @@ class ScriptSettings:
     speed: float = 1.0
     repeat: int = 1
     humanize_jitter_pct: int = 0
-    game_input_mode: bool = True
+    game_input_mode: bool = False
     window_message_mode: bool = False
     scan_pulse_mode: bool = False
     background_mode: bool = False
@@ -606,6 +607,12 @@ class ScriptSettings:
     timed_keys: tuple[TimedKey, ...] = ()
     background_focus: bool = False
 
+    @classmethod
+    def for_new_script(cls) -> ScriptSettings:
+        """建立腳本時才決定平台預設。Windows 使用背景相容，其他平台維持標準輸入。"""
+        windows = sys.platform == "win32"
+        return cls(background_mode=windows, background_focus=windows)
+
     def input_options(self) -> dict[str, bool]:
         """腳本檔與各執行入口共用的模式設定。舊模式保留原有欄位。"""
         options = {
@@ -614,8 +621,9 @@ class ScriptSettings:
             "scan_pulse_mode": self.scan_pulse_mode,
             "background_mode": self.background_mode,
         }
-        if self.background_focus:
-            options["background_focus"] = True
+        # 舊版的一般背景腳本沒有此欄位。新版須明寫 False 才能保留手動選擇。
+        if self.background_mode:
+            options["background_focus"] = self.background_focus
         return options
 
 
@@ -624,7 +632,7 @@ class Script:
     name: str
     target_window: TargetWindow
     actions: tuple[Action, ...]
-    settings: ScriptSettings = field(default_factory=ScriptSettings)
+    settings: ScriptSettings = field(default_factory=ScriptSettings.for_new_script)
 
 
 def _validate_target_window(data: Any) -> TargetWindow:
@@ -648,17 +656,21 @@ def _validate_target_window(data: Any) -> TargetWindow:
     return TargetWindow(title_pattern=title, app_name=app)
 
 
+_INPUT_MODE_FIELDS = frozenset({
+    "game_input_mode", "window_message_mode", "scan_pulse_mode", "background_mode", "background_focus",
+})
+
+
 def _validate_settings(data: Any) -> ScriptSettings:
+    defaults = ScriptSettings.for_new_script()
     if data is None:
-        return ScriptSettings()
+        return defaults
     if not isinstance(data, dict):
         _err("settings 必須是 JSON 物件")
-    allowed = {"speed", "repeat", "humanize_jitter_pct", "game_input_mode",
-               "window_message_mode", "scan_pulse_mode", "background_mode", "background_focus",
+    allowed = {"speed", "repeat", "humanize_jitter_pct", *_INPUT_MODE_FIELDS,
                "window_retry", "window_retry_interval_ms", "hotkey", "chat_reply", "sequence_input",
                "timed_keys"}
     _check_no_extra(data, "settings", allowed)
-    defaults = ScriptSettings()
     speed = data.get("speed", defaults.speed)
     if not isinstance(speed, (int, float)) or isinstance(speed, bool) or speed <= 0:
         _err("settings.speed 必須是 > 0 的數字")
@@ -674,19 +686,17 @@ def _validate_settings(data: Any) -> ScriptSettings:
     scan_pulse = data.get("scan_pulse_mode", defaults.scan_pulse_mode)
     if not isinstance(scan_pulse, bool):
         _err("settings.scan_pulse_mode 必須是布林值")
-    background = data.get("background_mode", defaults.background_mode)
+    # 即使 game_input_mode 明寫 False（一般模式），也不套用新建時的預設。
+    implicit_mode = _INPUT_MODE_FIELDS.isdisjoint(data)
+    background = data.get("background_mode", implicit_mode and defaults.background_mode)
     if not isinstance(background, bool):
         _err("settings.background_mode 必須是布林值")
-    background_focus = data.get("background_focus", defaults.background_focus)
+    background_focus = data.get("background_focus", background and defaults.background_focus)
     if not isinstance(background_focus, bool):
         _err("settings.background_focus 必須是布林值")
     if background_focus and not background:
         _err("settings.background_focus 必須搭配 background_mode=true")
-    # 手寫 JSON 只指定任一相容模式=true 時，自動關閉預設為 true 的 game mode；
-    # 序列化仍寫出模式旗標。明確同時開啟多個模式則拒絕，避免語意不確定。
-    non_game_mode = window_message or scan_pulse or background
-    game_default = False if non_game_mode and "game_input_mode" not in data else defaults.game_input_mode
-    game = data.get("game_input_mode", game_default)
+    game = data.get("game_input_mode", defaults.game_input_mode)
     if not isinstance(game, bool):
         _err("settings.game_input_mode 必須是布林值")
     if sum((game, window_message, scan_pulse, background)) > 1:

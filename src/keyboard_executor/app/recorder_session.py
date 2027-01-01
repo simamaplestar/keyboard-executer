@@ -15,7 +15,6 @@ from keyboard_executor.core.geometry import Point
 from keyboard_executor.core.guard import SessionGuard
 from keyboard_executor.core.models import (
     Script,
-    ScriptSettings,
     ScriptValidationError,
     TargetWindow,
 )
@@ -113,5 +112,4 @@ def script_from_recording(name: str, win, actions) -> Script:
     if title is None and app is None:
         raise ScriptValidationError("目標視窗沒有標題與應用程式名稱，無法建立腳本")
     target = TargetWindow(title_pattern=title, app_name=None if title else app)
-    return Script(name=name, target_window=target, actions=tuple(actions),
-                  settings=ScriptSettings())
+    return Script(name=name, target_window=target, actions=tuple(actions))

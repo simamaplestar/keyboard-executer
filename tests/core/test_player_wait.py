@@ -29,6 +29,7 @@ def make_platform(capture=None, ocr=None, windows=None):
 def make_script(actions):
     return script_from_dict({"name": "測試",
                              "target_window": {"title_pattern": "記事本"},
+                             "settings": {"background_mode": False},
                              "actions": actions})
 
 

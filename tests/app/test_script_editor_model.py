@@ -116,13 +116,17 @@ def test_set_name_and_empty_name_rejected_on_to_script():
         model.to_script()
 
 
-def test_new_script_defaults_to_game_input_mode():
-    assert ScriptEditorModel.new("g").game_input_mode is True
-    assert ScriptEditorModel.new("g").input_mode == "game"
+def test_windows_new_script_defaults_to_background_focus(monkeypatch):
+    monkeypatch.setattr("sys.platform", "win32")
+    model = ScriptEditorModel.new("g")
+    assert not model.game_input_mode
+    assert model.input_mode == "background_focus"
 
 
 def test_set_game_input_mode_writes_settings():
     model = ScriptEditorModel.new("g")
+    model.set_game_input_mode(True)
+    assert model.input_mode == "game"
     model.set_target("Test", "")
     model.insert(0, {"type": "delay", "ms": 100})
     model.set_game_input_mode(False)

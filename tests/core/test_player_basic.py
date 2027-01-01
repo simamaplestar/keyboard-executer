@@ -26,8 +26,7 @@ def make_script(actions, settings=None):
         "target_window": {"title_pattern": "記事本"},
         "actions": actions,
     }
-    if settings:
-        data["settings"] = settings
+    data["settings"] = {"background_mode": False, **(settings or {})}
     return script_from_dict(data)
 
 

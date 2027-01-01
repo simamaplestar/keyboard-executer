@@ -21,7 +21,6 @@ from keyboard_executor.core.geometry import Point
 from keyboard_executor.core.guard import SessionGuard
 from keyboard_executor.core.models import (
     Script,
-    ScriptSettings,
     ScriptValidationError,
     TargetWindow,
 )
@@ -151,8 +150,7 @@ def run_record(platform, storage, hook, ask=input, echo=print,
         return 1
     target = TargetWindow(title_pattern=title, app_name=None if title else app)
     name = ask("腳本名稱: ").strip()
-    script = Script(name=name, target_window=target,
-                    actions=tuple(actions), settings=ScriptSettings())
+    script = Script(name=name, target_window=target, actions=tuple(actions))
     try:
         path = storage.save(script)
     except ScriptValidationError as e:

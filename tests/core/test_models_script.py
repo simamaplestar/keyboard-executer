@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 
 from keyboard_executor.core.models import (
@@ -26,7 +28,9 @@ def test_minimal_script_with_defaults():
     assert s.target_window.app_name is None
     assert (s.settings.speed, s.settings.repeat) == (1.0, 1)
     assert s.settings.humanize_jitter_pct == 0
-    assert s.settings.game_input_mode is True
+    assert s.settings.game_input_mode is False
+    assert s.settings.background_mode is (sys.platform == "win32")
+    assert s.settings.background_focus is (sys.platform == "win32")
     assert s.settings.window_message_mode is False
     assert s.settings.scan_pulse_mode is False
     assert (s.settings.window_retry, s.settings.window_retry_interval_ms) == (0, 1000)
@@ -83,7 +87,8 @@ def test_unknown_top_level_field_raises():
 
 
 def test_round_trip():
-    data = minimal(settings={"speed": 2.0, "repeat": 3, "humanize_jitter_pct": 10})
+    data = minimal(settings={"speed": 2.0, "repeat": 3, "humanize_jitter_pct": 10,
+                             "game_input_mode": True})
     assert script_to_dict(script_from_dict(data)) == {
         "name": "測試腳本",
         "target_window": {"title_pattern": "記事本", "app_name": None},

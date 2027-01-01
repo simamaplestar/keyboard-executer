@@ -17,7 +17,7 @@ def config_data():
 
 def script_data(config):
     return {"name": "聊天", "target_window": {"title_pattern": "遊戲"},
-            "settings": {"chat_reply": config},
+            "settings": {"background_mode": False, "chat_reply": config},
             "actions": [{"type": "key_press", "key": "a"}]}
 
 

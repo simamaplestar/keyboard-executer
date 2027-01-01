@@ -162,3 +162,13 @@ def test_record_invalid_script_name_returns_error(tmp_path):
     assert code == 1
     assert any("儲存失敗" in line for line in echoes)
     assert storage.list_names() == []
+
+
+def test_windows_cli_record_saves_background_focus_by_default(tmp_path, monkeypatch):
+    import sys
+    monkeypatch.setattr(sys, "platform", "win32")
+    code, storage, *_ = run(HAPPY_EVENTS, tmp_path)
+    assert code == 0
+    settings = storage.load("我的腳本").settings
+    assert settings.background_mode and settings.background_focus
+    assert not settings.game_input_mode
