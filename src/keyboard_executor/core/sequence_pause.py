@@ -84,7 +84,9 @@ class SequencePause:
         while (remaining := deadline - self.clock()) > 1e-9:
             self.check_stop()
             if backend is not None and not self.pending:
-                backend.maintain_held_keys(can_send=lambda: self._can_restore() and self.clock() < deadline)
+                backend.maintain_held_keys(
+                    can_send=lambda: self._can_restore() and self.clock() < deadline,
+                    remaining=lambda: deadline - self.clock())
                 remaining = max(0., deadline - self.clock())
             self.sleep(min(_QUANTUM, remaining))
         self.check_stop()
@@ -132,6 +134,9 @@ class SequencePause:
             def can_send():
                 return self._can_restore() and self.action_time() < deadline
 
+            def time_left():
+                return deadline - self.action_time()
+
             while pressed:
                 resumed = self.checkpoint(script, win)
                 if not pressed:  # a short tap was already sent; never replay it
@@ -141,13 +146,14 @@ class SequencePause:
                 if remaining <= 1e-9:
                     break
                 if restore and not repeat:
-                    backend.maintain_held_keys(can_send=can_send)
-                    remaining = max(0., deadline - self.action_time())
+                    backend.maintain_held_keys(can_send=can_send, remaining=time_left)
+                    remaining = max(0., time_left())
                 if interval:
                     if resumed:
                         next_repeat = now + interval
                     if now + 1e-9 >= next_repeat:
-                        backend.maintain_held_keys(can_send=can_send, repeat_key=keys[0])
+                        backend.maintain_held_keys(
+                            can_send=can_send, repeat_key=keys[0], remaining=time_left)
                         next_repeat = self.action_time() + interval
                         continue
                     remaining = min(remaining, next_repeat - now)

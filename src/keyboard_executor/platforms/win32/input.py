@@ -17,6 +17,7 @@ game mode 覆蓋：key_press/key_combo/mouse_click/mouse_drag 全走 pdi；type_
 from __future__ import annotations
 
 import ctypes
+from collections.abc import Callable
 from ctypes import wintypes
 
 from keyboard_executor.platforms.base import MouseButton, WindowInfo
@@ -137,6 +138,7 @@ class Win32InputBackend(PynputInputBackend):
         self._background_mode = background_mode
         self._background_focus = background_focus
         self._focus: BackgroundFocus | None = None
+        self._focus_wait: Callable[[float], None] | None = None
         self._message_hwnd: int | None = None
         self._keyboard_hwnd: int | None = None
         self._message_held: set[int] = set()
@@ -202,7 +204,11 @@ class Win32InputBackend(PynputInputBackend):
     def background_focus_enabled(self) -> bool:
         return self._background_focus
 
+    def set_focus_wait(self, wait: Callable[[float], None]) -> None:
+        self._focus_wait = wait
+
     def finish_playback(self) -> None:
+        self._focus_wait = None
         if self._background_focus:
             self.set_target_window(None)
 
@@ -364,7 +370,7 @@ class Win32InputBackend(PynputInputBackend):
         if not self._user32.PostMessageW(hwnd, message, wparam, lparam):
             raise RuntimeError(error)
 
-    def maintain_held_keys(self, *, can_send, repeat_key=None) -> float:
+    def maintain_held_keys(self, *, can_send, repeat_key=None, remaining=None) -> float:
         if self._focus is None:
             return super().maintain_held_keys(can_send=can_send, repeat_key=repeat_key)
         repeat = self._message_key(repeat_key)[0] if repeat_key is not None else None
@@ -379,7 +385,8 @@ class Win32InputBackend(PynputInputBackend):
         # 切換途中可能暫時沒有前景視窗，留給下一次檢查，不在此時送鍵。
         if not self._user32.GetForegroundWindow():
             return 0.0
-        if self._focus.ensure(target):
+        if self._focus.ensure(target, wait=self._focus_wait, can_send=can_send,
+                              remaining=remaining):
             # 失焦的接收端可能清空整組按鍵。依原順序補一次全新的按下，
             # 保留放鍵紀錄，避免停止或部分送出失敗時漏掉清理。
             keys, prior = self._bg_held, set()
@@ -415,7 +422,8 @@ class Win32InputBackend(PynputInputBackend):
             else:
                 target = self._resolve_keyboard_target()
             if down and self._focus is not None:
-                self._focus.ensure(target)
+                self._focus.ensure(target, wait=self._focus_wait)
+                self._require_bg_hwnd()
         message, lparam = self._build_key_message(vk, down, self._bg_held)
         try:
             self._bg_post(target, message, vk, lparam, error="無法將按鍵訊息送到目標視窗")
@@ -432,7 +440,8 @@ class Win32InputBackend(PynputInputBackend):
         for ch in text.replace("\r\n", "\n"):
             if self._focus is not None:
                 self._require_bg_hwnd()
-                self._focus.ensure(target)
+                self._focus.ensure(target, wait=self._focus_wait)
+                self._require_bg_hwnd()
             if ch in ("\r", "\n"):
                 if self._focus is not None:
                     self._post_bg_key(_VK_RETURN, True)

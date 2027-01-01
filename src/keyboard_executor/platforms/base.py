@@ -68,6 +68,10 @@ class TextBox:
     confidence: float
 
 
+class BackgroundFocusError(RuntimeError):
+    """背景輸入無法安全取得或維持焦點。"""
+
+
 class InputBackend(ABC):
     """模擬鍵盤滑鼠。滑鼠座標一律為螢幕絕對座標（相對→絕對換算是呼叫端的責任）。"""
 
@@ -84,6 +88,9 @@ class InputBackend(ABC):
     def set_target_window(self, window: WindowInfo | None) -> None:
         """告知後端目前腳本的目標視窗；一般全域輸入後端不需處理。"""
         del window
+
+    def set_focus_wait(self, wait: Callable[[float], None]) -> None:
+        """背景相容模式切窗時的可中斷等待。wait(0) 只檢查停止訊號。"""
 
     def finish_playback(self) -> None:
         """釋放本次回放取得的輸入狀態。無狀態的後端不需處理。"""
@@ -108,8 +115,9 @@ class InputBackend(ABC):
         return 0.0
 
     def maintain_held_keys(self, *, can_send: Callable[[], bool],
-                           repeat_key: str | None = None) -> float:
-        """長按檢查點。組合鍵預設只等待，單鍵沿用原有的自動重複。"""
+                           repeat_key: str | None = None,
+                           remaining: Callable[[], float] | None = None) -> float:
+        """長按檢查點。需要等候焦點時，最多只能用掉 remaining() 秒。"""
         return self.key_repeat(repeat_key) if repeat_key is not None else 0.0
 
     @abstractmethod

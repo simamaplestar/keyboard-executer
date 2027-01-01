@@ -24,7 +24,9 @@ from keyboard_executor.core.models import (
 )
 from keyboard_executor.core.vision import capture_window_region, find_text, match_template
 from keyboard_executor.core.sequence_pause import SequencePause, SequencePauseError
-from keyboard_executor.platforms.base import MouseButton, OcrRecognitionError, WindowInfo
+from keyboard_executor.platforms.base import (
+    BackgroundFocusError, MouseButton, OcrRecognitionError, WindowInfo,
+)
 from keyboard_executor.platforms.factory import Platform
 
 logger = logging.getLogger(__name__)
@@ -131,6 +133,13 @@ class Player:
         else:
             self._raw_sleep(seconds)
 
+    def _wait_for_focus(self, seconds: float) -> None:
+        # 不從按鍵傳送中途重入暫停流程。零秒只檢查是否已停止。
+        if seconds > 0:
+            self._check_stop()
+            self._raw_sleep(seconds)
+        self._check_stop()
+
     def _hold_keys(self, backend, seconds, *, repeat_key=None, restore=True):
         """僅單鍵要求自動重複。相容模式在組合鍵長按期間也要檢查焦點。"""
         interval = backend.key_repeat_interval(repeat_key) if repeat_key is not None else None
@@ -149,7 +158,9 @@ class Player:
             seconds -= step
             if seconds <= 1e-9 or self._stop.is_set() or not can_send():
                 return
-            consumed = backend.maintain_held_keys(can_send=can_send, repeat_key=repeat_key)
+            consumed = backend.maintain_held_keys(
+                can_send=can_send, repeat_key=repeat_key,
+                remaining=(lambda: deadline - self._clock()) if monitor else None)
             seconds -= max(0.0, consumed or 0.0)
             if deadline is not None:
                 seconds = min(seconds, deadline - self._clock())
@@ -271,7 +282,12 @@ class Player:
                                         validate=self._pause_window_geometry)
         error = None
         try:
+            if self._platform.input_backend.background_focus_enabled:
+                self._platform.input_backend.set_focus_wait(self._wait_for_focus)
             self._execute_script(script, depth=0)
+        except BackgroundFocusError as exc:
+            error = str(exc)
+            logger.warning("背景相容模式中止（已完成 %d 個動作）：%s", self._actions_run, exc)
         except (_PlayerAbort, SequencePauseError) as e:
             error = str(e)
         except Exception as e:  # 平台層/按鍵映射等意外錯誤不可讓回放崩潰

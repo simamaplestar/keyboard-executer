@@ -188,6 +188,312 @@ def test_long_combo_resumes_only_when_target_goes_back_to_background(panel):
 
 
 @pytest.mark.parametrize("panel", [False, True])
+def test_typing_focus_changes_while_detaching_during_long_hold(panel):
+    def change_on_detach(win):
+        attach = win.AttachThreadInput
+
+        def change(worker, tid, enabled):
+            result = attach(worker, tid, enabled)
+            if not enabled:
+                win.front_focus += 1
+                win.AttachThreadInput = attach
+            return result
+
+        win.AttachThreadInput = change
+
+    action = {"type": "key_combo", "keys": ["right", "a"], "hold_ms": 11000}
+    result, win, marks = _play_hold(action, panel=panel, foreground=True, transitions=[
+        (2., change_on_detach), (2., "back")])
+    assert result.ok, result.error
+    assert [(kind, k) for _, kind, k in marks] == [
+        ("down", 0x27), ("down", 0x41), ("down", 0x27), ("down", 0x41),
+        ("up", 0x41), ("up", 0x27)]
+    assert 2.02 <= marks[2][0] < 2.5
+    assert marks[-1][0] == 11.2
+    assert win.foreground == FRONT and win.front_focus == FRONT + 2
+    assert win.previous == OTHER and win.lock_calls == [1, 2]
+
+
+def test_first_key_retries_temporary_lock_denial_without_restarting_timed_keys():
+    backend, win = make_backend()
+    manager = FakeWindowManager([_window()])
+    original = win.LockSetForegroundWindow
+    n = 0
+    waits = []
+
+    def lock(mode):
+        nonlocal n
+        if mode == 1:
+            n += 1
+            if n <= 2:
+                return False
+        return original(mode)
+
+    def wait(dt):
+        assert not win.attached and not win.locked
+        if n <= 2:
+            assert not win.ops
+        waits.append(dt)
+
+    win.LockSetForegroundWindow = lock
+    script = script_from_dict({
+        "name": "啟動測試", "target_window": {"title_pattern": "背景視窗"},
+        "settings": {"background_mode": True, "background_focus": True,
+                     "timed_keys": [{"key": "a", "interval_sec": 600}]},
+        "actions": [{"type": "key_press", "key": "left"}]})
+    result = Player(Platform(backend, manager, background_mode=True),
+                    sleep=wait, clock=lambda: sum(waits)).play(script)
+    assert result.ok, result.error
+    assert n == 3 and len(waits) >= 2
+    # 定時技能預設按住 100 ms，正常的自動重複會帶 previous key state。
+    assert [(m, key) for _, m, key, lp in win.ops if m == 0x101 or not lp & (1 << 30)] == [
+        (0x100, 65), (0x101, 65), (0x100, 0x25), (0x101, 0x25)]
+    assert not manager.activated and not win.attached and not win.locked
+
+
+def _play_tap(backend, win, *, on_wait=None, stop=None):
+    elapsed = 0.
+    manager = FakeWindowManager([_window()])
+
+    def wait(seconds):
+        nonlocal elapsed
+        assert not win.attached and not win.locked
+        elapsed += seconds
+        if on_wait:
+            on_wait()
+
+    script = script_from_dict({
+        "name": "背景點按", "target_window": {"title_pattern": "背景視窗"},
+        "settings": {"background_mode": True, "background_focus": True},
+        "actions": [{"type": "key_press", "key": "left"}]})
+    result = Player(Platform(backend, manager, background_mode=True), stop_event=stop,
+                    sleep=wait, clock=lambda: elapsed).play(script)
+    assert not manager.activated and not backend._bg_held
+    assert not win.attached and not win.locked
+    return result, elapsed
+
+
+@pytest.mark.parametrize("transition", ["none", "unavailable", "inconsistent", "during_lock"])
+def test_tap_waits_for_consistent_foreground_without_attaching_to_it(transition):
+    backend, win = make_backend()
+    get_info, lock = win.GetGUIThreadInfo, win.LockSetForegroundWindow
+    if transition == "none":
+        win.foreground = None
+    elif transition == "during_lock":
+        def change(mode):
+            win.front_focus += 1
+            win.LockSetForegroundWindow = lock
+            return lock(mode)
+        win.LockSetForegroundWindow = change
+    else:
+        def unstable(tid, info):
+            get_info(tid, info)
+            if not tid:
+                info._obj.hwndActive = OTHER
+            return tid != 0 or transition != "unavailable"
+        win.GetGUIThreadInfo = unstable
+
+    def settled():
+        assert not win.ops and not any(event == "focus" for event, _ in win.events)
+        win.foreground = FRONT
+        win.GetGUIThreadInfo = get_info
+
+    result, elapsed = _play_tap(backend, win, on_wait=settled)
+    assert result.ok and 0 < elapsed < .5, result.error
+    assert [m for _, m, *_ in win.ops] == [0x100, 0x101]
+    assert win.foreground == FRONT and win.focus is None
+
+
+@pytest.mark.parametrize("problem", ["stop", "closed", "minimized", "new_owner", "other_field"])
+def test_wait_cannot_send_to_a_lost_receiver_or_after_stop(problem):
+    backend, win = make_backend()
+    stop = threading.Event()
+    win.children[ROOT] = [CHILD]
+    win.classes[CHILD] = "Edit"
+    lock = win.LockSetForegroundWindow
+    win.LockSetForegroundWindow = lambda mode: False
+
+    def interrupt():
+        win.LockSetForegroundWindow = lock
+        if problem == "stop":
+            stop.set()
+        elif problem == "closed":
+            win.windows.discard(ROOT)
+        elif problem == "minimized":
+            win.iconic.add(ROOT)
+        elif problem == "new_owner":
+            win.owners[CHILD] = (TARGET_THREAD, 100)
+        else:
+            win.active, win.focus = ROOT, OTHER
+
+    result, elapsed = _play_tap(backend, win, on_wait=interrupt, stop=stop)
+    assert not result.ok and 0 < elapsed <= .1
+    assert "未預期" not in result.error
+    if problem == "stop":
+        assert "手動停止" in result.error and elapsed <= .03
+    assert not win.ops and not win.lock_calls
+
+
+def test_permanent_denial_is_bounded_does_not_activate_and_disarms_wait(caplog):
+    backend, win = make_backend()
+    attempts = []
+
+    def deny(mode):
+        assert mode == 1
+        attempts.append(mode)
+        return False
+
+    win.LockSetForegroundWindow = deny
+    result, elapsed = _play_tap(backend, win)
+    assert not result.ok and "保護前景" in result.error and "未預期" not in result.error
+    assert 2.9 < elapsed < 3.1 and 2 <= len(attempts) <= 16
+    assert win.foreground == FRONT and ("focus", ROOT) not in win.events and not win.ops
+    assert caplog.text.count("背景相容模式中止") == 1
+    assert "已完成 0 個動作" in caplog.text
+    n = len(attempts)
+    backend.set_target_window(_window())
+    with pytest.raises(RuntimeError, match="保護前景"):
+        backend.key_down("left")
+    assert len(attempts) == n + 1
+
+
+def test_no_new_press_if_focus_setup_itself_unexpectedly_activates_target():
+    backend, win = make_backend()
+    focus = win.SetFocus
+
+    def activate(target):
+        win.foreground = ROOT
+        return focus(target)
+
+    win.SetFocus = activate
+    result, elapsed = _play_tap(backend, win)
+    assert not result.ok and "前景" in result.error
+    assert elapsed > 0 and not win.ops and win.foreground == win.focus == ROOT
+    assert ("focus", None) not in win.events
+
+
+def test_focus_change_after_final_release_does_not_abort_finished_script():
+    backend, win = make_backend()
+    focus = win.SetFocus
+
+    def adjust(target):
+        if target is None:
+            win.front_focus += 1
+        return focus(target)
+
+    win.SetFocus = adjust
+    result, elapsed = _play_tap(backend, win)
+    assert result.ok and not elapsed and win.focus is None
+    assert [m for _, m, *_ in win.ops] == [0x100, 0x101]
+    assert win.front_focus == FRONT + 2
+
+
+def test_losing_focus_during_final_verification_retries_without_duplicate_input():
+    backend, win = make_backend()
+    get_info = win.GetGUIThreadInfo
+
+    def lose_again(tid, info):
+        if tid == TARGET_THREAD and win.focus == ROOT:
+            win.active = win.focus = None
+            win.front_focus += 1
+            win.GetGUIThreadInfo = get_info
+        return get_info(tid, info)
+
+    win.GetGUIThreadInfo = lose_again
+    result, elapsed = _play_tap(backend, win)
+    assert result.ok and 0 < elapsed < .5, result.error
+    assert [m for _, m, *_ in win.ops] == [0x100, 0x101]
+    assert win.lock_calls == [1, 2, 1, 2]
+
+
+def test_stop_while_finishing_a_retry_prevents_the_first_key():
+    backend, win = make_backend()
+    stop = threading.Event()
+    win.foreground = None
+    focus = win.SetFocus
+
+    def cancel(target):
+        stop.set()
+        return focus(target)
+
+    win.SetFocus = cancel
+    result, _ = _play_tap(backend, win, stop=stop, on_wait=lambda: setattr(win, "foreground", FRONT))
+    assert not result.ok and "手動停止" in result.error
+    assert not win.ops and win.focus is None
+
+
+@pytest.mark.parametrize("failure", ["attach", "detach", "unlock", "order"])
+def test_hard_errors_are_never_retried_even_if_the_foreground_also_changes(failure):
+    backend, win = make_backend()
+    attach, lock = win.AttachThreadInput, win.LockSetForegroundWindow
+
+    def change(worker, tid, enabled):
+        if enabled and failure == "attach":
+            return False
+        result = attach(worker, tid, enabled)
+        if not enabled:
+            win.front_focus += 1
+            if failure == "detach":
+                return False
+        return result
+
+    win.AttachThreadInput = change
+    if failure == "unlock":
+        win.LockSetForegroundWindow = lambda mode: lock(mode) and mode == 1
+    if failure == "order":
+        win.SetWindowPos = lambda *_: False
+    result, elapsed = _play_tap(backend, win)
+    assert not result.ok and "未預期" not in result.error
+    assert not elapsed and not win.ops
+    assert win.events.count(("focus", ROOT)) <= 1
+
+
+@pytest.mark.parametrize("panel", [False, True])
+@pytest.mark.parametrize("single", [False, True])
+def test_window_switch_right_before_keyup_never_extends_the_hold(panel, single):
+    def change_on_lock(win):
+        lock = win.LockSetForegroundWindow
+
+        def change(mode):
+            win.front_focus += 1
+            return lock(mode)
+
+        win.LockSetForegroundWindow = change
+
+    action = ({"type": "key_press", "key": "left", "hold_ms": 600} if single else
+              {"type": "key_combo", "keys": ["left"], "hold_ms": 600})
+    result, win, marks = _play_hold(action, panel=panel, foreground=True, transitions=[
+        (.54, change_on_lock), (.54, "back")])
+    assert result.ok and marks[-1] == (.6, "up", 0x25)
+    assert not any(t >= .54 and kind != "up" for t, kind, key in marks)
+    assert win.foreground == FRONT
+
+
+@pytest.mark.parametrize("panel", [False, True])
+def test_fast_round_trips_do_not_send_a_new_down_while_target_is_returning_to_front(panel):
+    def race(win):
+        attach = win.AttachThreadInput
+
+        def change(worker, tid, enabled):
+            result = attach(worker, tid, enabled)
+            if not enabled:
+                win.foreground = win.active = win.focus = ROOT
+                win.AttachThreadInput = attach
+            return result
+
+        win.AttachThreadInput = change
+
+    action = {"type": "key_combo", "keys": ["left", "up"], "hold_ms": 1200}
+    result, win, marks = _play_hold(action, panel=panel, foreground=True, transitions=[
+        (.12, race), (.12, "back"), (.18, "back"), (.2, "front"), (.22, "back"),
+        (.24, "front"), (.26, "back")])
+    assert result.ok, result.error
+    assert [k for _, kind, k in marks if kind == "down"] == [0x25, 0x26, 0x25, 0x26]
+    assert .26 <= marks[2][0] < .6 and marks[-1][0] == 1.2
+    assert win.foreground == FRONT
+
+
+@pytest.mark.parametrize("panel", [False, True])
 def test_single_key_restarts_instead_of_repeating_a_lost_key(panel):
     action = {"type": "key_press", "key": "right", "hold_ms": 300}
     result, win, messages = _play_hold(action, panel=panel, foreground=True,
