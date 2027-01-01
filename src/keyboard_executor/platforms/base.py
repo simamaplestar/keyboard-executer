@@ -76,6 +76,11 @@ class InputBackend(ABC):
         """此後端送出輸入前是否需要把目標視窗拉到前景。"""
         return True
 
+    @property
+    def background_focus_enabled(self) -> bool:
+        """此後端是否已啟用背景相容模式的前景保護。"""
+        return False
+
     def set_target_window(self, window: WindowInfo | None) -> None:
         """告知後端目前腳本的目標視窗；一般全域輸入後端不需處理。"""
         del window

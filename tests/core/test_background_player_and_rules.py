@@ -967,3 +967,33 @@ def test_rule_engine_reuses_background_platform_screen_capture_without_factory()
     engine.evaluate_once([rule])
     assert bg_cap.window_captures == [(win, [1, 2, 20, 20])]
     assert notes == ["已命中"]
+
+
+@pytest.mark.parametrize("entry", ["direct", "nested", "rule", "plain_background"])
+def test_background_focus_requires_compatible_backend_before_activating(entry, caplog):
+    wm = FakeWindowManager([_win(title="主視窗"), _win(title="相容目標")])
+    backend = FakeInputBackend()
+    platform = Platform(backend, wm, background_mode=entry == "plain_background")
+    target = script_from_dict({
+        "name": "相容", "target_window": {"title_pattern": "相容目標"},
+        "settings": {"background_mode": True, "background_focus": True},
+        "actions": [{"type": "key_press", "key": "left"}],
+    })
+    storage = _DictStorage({"相容": target})
+    if entry == "rule":
+        rule = rule_from_dict({
+            "name": "觸發", "target_window": {"title_pattern": "主視窗"},
+            "condition": {"type": "text", "pattern": "開始"},
+            "triggers": [{"type": "run_script", "script_name": "相容"}],
+        })
+        RuleEngine(platform, storage=storage)._fire(rule, None)
+        assert "背景相容" in caplog.text
+    else:
+        top = script_from_dict({
+            "name": "主", "target_window": {"title_pattern": "主視窗"},
+            "actions": [{"type": "run_script", "script_name": "相容"}],
+        }) if entry == "nested" else target
+        result = Player(platform, storage=storage).play(top)
+        assert not result.ok and "背景相容" in result.error
+    assert all(w.title != "相容目標" for w in wm.activated)
+    assert backend.calls == []

@@ -599,10 +599,14 @@ def test_background_focus_reaches_gui_and_cli_play(tmp_path, capsys):
     }))
     options = []
 
+    class CompatibleInput(FakeInputBackend):
+        background_focus_enabled = True
+        requires_foreground = False
+
     def make_platform(**kwargs):
         options.append(kwargs)
         window = WindowInfo(1, "測試視窗", "test", 0, 0, 200, 200, False)
-        return Platform(FakeInputBackend(), FakeWindowManager([window]), background_mode=True)
+        return Platform(CompatibleInput(), FakeWindowManager([window]), background_mode=True)
 
     from keyboard_executor.core.player import Player
     controller = RunController(storage, object(), get_platform=make_platform,

@@ -262,6 +262,10 @@ class Player:
 
     def _execute_script(self, script: Script, depth: int) -> None:
         self._check_stop()
+        # 子腳本與未提供平台工廠的規則可能沿用呼叫端後端。先檢查，再取得視窗。
+        if script.settings.background_focus and (
+                not self._is_background() or not self._platform.input_backend.background_focus_enabled):
+            raise _PlayerAbort("腳本要求背景相容模式，請用相同模式執行主腳本")
         if (script.settings.sequence_input is not None and script.settings.sequence_input.enabled
                 and not getattr(self._on_action_boundary, "supports_sequence_input", False)):
             raise _PlayerAbort("此執行環境未初始化圖片順序輸入，請由 GUI 主腳本執行（子腳本沿用主腳本設定）")

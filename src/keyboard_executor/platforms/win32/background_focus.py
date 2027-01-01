@@ -81,6 +81,8 @@ class BackgroundFocus:
         front = self._front()
         if front[0] == self._root:
             self._owned = None
+            if target != self._root and front[1][1] != target:
+                raise RuntimeError("目標視窗的輸入欄位已切換，已停止傳送")
             return
         active, focused = self._state(self._identity[0])
         if active == self._root and focused == target:
@@ -131,6 +133,7 @@ class BackgroundFocus:
         previous = u.GetWindow(self._root, _GW_HWNDPREV)
         if self._front() != front or not u.AttachThreadInput(worker, tid, True):
             raise RuntimeError("無法安全連接背景視窗的輸入佇列")
+        failure = None
         try:
             self.validate(target)
             if self._front() != front or u.GetActiveWindow() not in (None, self._root):
@@ -145,9 +148,21 @@ class BackgroundFocus:
                 if u.GetFocus() not in (None, self._owned):
                     raise RuntimeError("目標程式已有其他鍵盤焦點")
                 self._acquire(target, front)
+        except Exception as exc:
+            failure = exc
+            raise
         finally:
             if not u.AttachThreadInput(worker, tid, False):
                 raise RuntimeError("無法分離背景視窗的輸入佇列")
+            try:
+                self._restore_order(target, front, previous)
+            except RuntimeError as exc:
+                if failure is None:
+                    raise
+                failure.add_note(str(exc))
+
+    def _restore_order(self, target: int, front, previous: int | None) -> None:
+        u = self._u
         if self._front() != front:
             raise RuntimeError("前景視窗或打字焦點已變更，已停止傳送")
         # SetFocus 有時會把背景視窗往上移。只移動目標，不啟用任何視窗。

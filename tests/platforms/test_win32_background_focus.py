@@ -355,3 +355,45 @@ def test_background_focus_does_not_post_if_protection_was_lost():
         backend.key_down("right")
     backend.finish_playback()
     assert not win.attached and not win.ops and win.focus is None
+    assert win.previous == OTHER
+
+
+def test_background_focus_newline_retries_enter_release_on_finish():
+    backend, win = make_backend()
+    post = win.PostMessageW
+
+    def fail_first_release(hwnd, msg, vk, lp):
+        if msg == 0x101:
+            win.PostMessageW = post
+            post(hwnd, msg, vk, lp)
+            return False
+        return post(hwnd, msg, vk, lp)
+
+    win.PostMessageW = fail_first_release
+    with pytest.raises(RuntimeError):
+        backend.type_text("\r\n")
+    backend.finish_playback()
+    assert [(m, key) for _, m, key, _ in win.ops] == [
+        (0x100, 13), (0x101, 13), (0x101, 13)]
+
+
+@pytest.mark.parametrize("user_switched", [True, False])
+def test_background_focus_text_stops_when_receiver_changes(user_switched):
+    backend, win = make_backend()
+    win.classes[CHILD] = "Edit"
+    win.children[ROOT] = [CHILD, OTHER]
+    post = win.PostMessageW
+
+    def move_focus(*args):
+        result = post(*args)
+        win.focus = OTHER
+        if user_switched:
+            win.foreground = ROOT
+        return result
+
+    win.PostMessageW = move_focus
+    with pytest.raises(RuntimeError, match="焦點|輸入"):
+        backend.type_text("甲乙")
+    backend.finish_playback()
+    assert len(win.ops) == 1 and win.ops[0][:3] == (CHILD, 0x102, ord("甲"))
+    assert win.focus == OTHER

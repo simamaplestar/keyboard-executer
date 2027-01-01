@@ -198,6 +198,10 @@ class Win32InputBackend(PynputInputBackend):
         """背景模式不需拉至前景；其餘模式維持前景要求。"""
         return not self._background_mode
 
+    @property
+    def background_focus_enabled(self) -> bool:
+        return self._background_focus
+
     def finish_playback(self) -> None:
         if self._background_focus:
             self.set_target_window(None)
@@ -393,10 +397,15 @@ class Win32InputBackend(PynputInputBackend):
 
     def _bg_type_text(self, text: str) -> None:
         target = self._resolve_keyboard_target()
-        if text and self._focus is not None:
-            self._focus.ensure(target)
         for ch in text.replace("\r\n", "\n"):
+            if self._focus is not None:
+                self._require_bg_hwnd()
+                self._focus.ensure(target)
             if ch in ("\r", "\n"):
+                if self._focus is not None:
+                    self._post_bg_key(_VK_RETURN, True)
+                    self._post_bg_key(_VK_RETURN, False)
+                    continue
                 for down in (True, False):
                     msg, lparam = self._build_key_message(_VK_RETURN, down, ())
                     self._bg_post(target, msg, _VK_RETURN, lparam,
