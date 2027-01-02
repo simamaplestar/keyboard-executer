@@ -1,6 +1,6 @@
 [project]
 name = "keyboard-executor"
-version = "1.1.2"
+version = "1.1.3"
 description = "跨平台鍵盤滑鼠自動化工具（模擬/錄製/回放 + OCR 畫面判斷）"
 requires-python = ">=3.11"
 dependencies = [
@@ -38,6 +38,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+keyboard_executor = ["resources/rona/**/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
