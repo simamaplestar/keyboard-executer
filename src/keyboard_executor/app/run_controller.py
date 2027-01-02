@@ -44,7 +44,7 @@ class RunController:
         chat_enabled = script.settings.chat_reply is not None and script.settings.chat_reply.active
         sequence_enabled = script.settings.sequence_input is not None and script.settings.sequence_input.enabled
         if sequence_enabled and self._sequence_factory is None:
-            raise ScriptValidationError("此執行環境未提供圖片順序輸入服務")
+            raise ScriptValidationError("此執行環境未提供自動測謊服務")
         if chat_enabled and not sequence_enabled and self._chat_factory is None:
             raise ScriptValidationError("此執行環境未提供 AI 自動回覆服務")
         stop_event = threading.Event()

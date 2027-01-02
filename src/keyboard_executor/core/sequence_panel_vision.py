@@ -146,3 +146,66 @@ def analyze_panel(image: np.ndarray, recognize) -> PanelVision:
         confirm_box=_norm(confirm, w, h) if confirm else None,
         crop=crop,
     )
+
+_LOCAL_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+
+
+def local_char_variants(crop: np.ndarray):
+    """本機 OCR 用的輪播圖變體：原圖、去彩色干擾線、Otsu 二值化。"""
+    if not isinstance(crop, np.ndarray) or crop.size == 0 or crop.ndim != 3:
+        return
+    image = crop[:, :, :3]
+    yield image
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    sat, val = hsv[:, :, 1], hsv[:, :, 2]
+    keep = (val < 120) | ((sat >= 60) & (val <= 200))
+    filtered = np.where(keep, 0, 255).astype(np.uint8)
+    filtered = cv2.medianBlur(filtered, 3)
+    yield cv2.cvtColor(filtered, cv2.COLOR_GRAY2BGR)
+    _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    if np.count_nonzero(binary == 255) > binary.size / 2:
+        binary = 255 - binary
+    binary = cv2.medianBlur(binary, 3)
+    yield cv2.cvtColor(binary, cv2.COLOR_GRAY2BGR)
+
+
+def recognize_local_char(crop: np.ndarray, recognize, *, min_confidence: float = 0.9):
+    """本機 OCR 優先辨識單一英數字；高信心才回傳 (char, confidence)，否則 None。"""
+    if not isinstance(crop, np.ndarray) or crop.size == 0:
+        return None
+    height, width = crop.shape[:2]
+    if height < 4 or width < 4:
+        return None
+    best = None
+    for variant in local_char_variants(crop):
+        try:
+            boxes = recognize(variant)
+        except Exception:
+            continue
+        for box in boxes or ():
+            text = str(getattr(box, "text", "")).strip()
+            if len(text) != 1:
+                continue
+            char = text.upper()
+            if char not in _LOCAL_CHARS:
+                continue
+            confidence = getattr(box, "confidence", 0)
+            if not isinstance(confidence, (int, float)) or confidence < min_confidence:
+                continue
+            cx = box.x + box.width / 2
+            cy = box.y + box.height / 2
+            # 排除角落的黑色 1/2/3 編號（大字在主體中央區域）
+            if ((cx < width * .30 or cx > width * .70)
+                    and (cy < height * .30 or cy > height * .70)):
+                continue
+            if not (width * .05 < cx < width * .95 and height * .05 < cy < height * .95):
+                continue
+            if best is None or confidence > best[1]:
+                best = (char, float(confidence))
+            if best[1] >= 0.97:
+                break
+        if best is not None and best[1] >= 0.95:
+            break
+    return best if best is not None and best[1] >= min_confidence else None
+

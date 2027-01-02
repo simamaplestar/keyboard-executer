@@ -79,57 +79,71 @@ class SequenceSubmitter:
             if answer is None:
                 raise RuntimeError("本回合已失效或超時")
             backend = self._platform.input_backend
-            fresh = self._check(win, rid, expected_geometry)
-            backend.set_target_window(fresh)
-            self._check(win, rid, expected_geometry)
-            x, y = input_point
-            check = lambda: self._check(win, rid, expected_geometry)
-            def input_check():
-                check()
-                if target is not None and not 0 <= self._clock() - target.captured_at <= 2:
-                    raise RuntimeError("面板定位已過期，未點擊輸入框")
-            backend.mouse_click_checked(fresh.x+x, fresh.y+y, MouseButton.LEFT, 1, check=input_check)
-            pressed = []
-            primary_exc: BaseException | None = None
-            try:
-                for key in ("ctrl", "a"):
-                    self._check(win, rid, expected_geometry)
-                    # Also release if a backend raises after issuing key-down.
-                    pressed.append(key)
-                    backend.key_down(key)
-                self._stop.wait(.1)
-            except BaseException as exc:
-                primary_exc = exc
-                raise
-            finally:
-                first_exc: Exception | None = None
-                for key in reversed(pressed):
-                    try:
-                        backend.key_up(key)
-                    except Exception as exc:
-                        if first_exc is None:
-                            first_exc = exc
-                if primary_exc is None and first_exc is not None:
-                    raise first_exc
-            for char in answer:
+            retry = False
+            while True:
+                fresh = self._check(win, rid, expected_geometry)
+                backend.set_target_window(fresh)
                 self._check(win, rid, expected_geometry)
-                backend.type_text(char)
-            fresh = self._check(win, rid, expected_geometry)
-            x, y = confirm_point
-            # Transition only after backend settle, immediately before dispatch.
-            # No progress callbacks or other blocking work may run in this hook.
-            def before_confirm():
-                check()
-                self._watcher.mark_clicked(rid)
-                current = self._watcher.snapshot()
-                if (self._stop.is_set() or current.phase != "VERIFYING"
-                        or self._clock() >= current.confirm_deadline):
-                    raise RuntimeError("確認已取消或超過 20 秒期限")
-            backend.mouse_click_checked(fresh.x+x, fresh.y+y, MouseButton.LEFT, 1,
-                                        check=check, before_click=before_confirm)
-            if not self._watcher.wait_complete(rid):
+                x, y = input_point
+                check = lambda: self._check(win, rid, expected_geometry)
+                def input_check():
+                    check()
+                    if not retry and target is not None and not 0 <= self._clock() - target.captured_at <= 2:
+                        raise RuntimeError("面板定位已過期，未點擊輸入框")
+                backend.mouse_click_checked(fresh.x+x, fresh.y+y, MouseButton.LEFT, 1, check=input_check)
+                pressed = []
+                primary_exc: BaseException | None = None
+                try:
+                    for key in ("ctrl", "a"):
+                        self._check(win, rid, expected_geometry)
+                        # Also release if a backend raises after issuing key-down.
+                        pressed.append(key)
+                        backend.key_down(key)
+                    self._stop.wait(.1)
+                except BaseException as exc:
+                    primary_exc = exc
+                    raise
+                finally:
+                    first_exc: Exception | None = None
+                    for key in reversed(pressed):
+                        try:
+                            backend.key_up(key)
+                        except Exception as exc:
+                            if first_exc is None:
+                                first_exc = exc
+                    if primary_exc is None and first_exc is not None:
+                        raise first_exc
+                for char in answer:
+                    self._check(win, rid, expected_geometry)
+                    backend.type_text(char)
+                fresh = self._check(win, rid, expected_geometry)
+                x, y = confirm_point
+                # Transition only after backend settle, immediately before dispatch.
+                # No progress callbacks or other blocking work may run in this hook.
+                def before_confirm():
+                    check()
+                    self._watcher.mark_clicked(rid)
+                    current = self._watcher.snapshot()
+                    if (self._stop.is_set() or current.phase != "VERIFYING"
+                            or self._clock() >= current.confirm_deadline):
+                        raise RuntimeError("確認已取消或超過 20 秒期限")
+                backend.mouse_click_checked(fresh.x+x, fresh.y+y, MouseButton.LEFT, 1,
+                                            check=check, before_click=before_confirm)
+                wait_outcome = getattr(self._watcher, "wait_outcome", None)
+                if wait_outcome is not None:
+                    outcome = wait_outcome(rid)
+                else:
+                    outcome = "success" if self._watcher.wait_complete(rid) else "fail"
+                if outcome == "success":
+                    return True
+                if outcome == "retry":
+                    next_answer = getattr(self._watcher, "begin_retry", lambda _: None)(rid)
+                    if next_answer is None:
+                        raise RuntimeError("備援重試狀態已失效，已停止")
+                    answer = next_answer
+                    retry = True
+                    continue
                 raise RuntimeError("未在總時限內確認提示消失，已停止且不重試")
-            return True
         except Exception as exc:
             self._watcher.fail(str(exc))
             self._stop.set()

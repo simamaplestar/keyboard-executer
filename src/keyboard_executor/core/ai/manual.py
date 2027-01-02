@@ -129,7 +129,7 @@ loop（count -1 或 N）裡，下面序號是 loop.actions 內的序號：
 Windows 背景相容模式設定 background_mode=true、background_focus=true。若明確要求一般背景模式，
 設定 background_mode=true、background_focus=false。視窗可被蓋住但不可最小化。
 僅在使用者指定前景遊戲模式時設定 game_input_mode=true。一般前景模式設定 game_input_mode=false 並關閉其他模式。
-AI 聊天自動回覆（chat_reply）與序列輸入（sequence_input）
+AI 聊天自動回覆（chat_reply）與自動測謊（sequence_input）
 請引導使用者在腳本編輯器用介面設定，不要自己產生這兩段 JSON。
 
 按鍵名一律小寫英文，例如 a、b、1、enter、space、tab、esc、shift、ctrl、alt、

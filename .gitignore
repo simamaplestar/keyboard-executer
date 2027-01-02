@@ -8,3 +8,6 @@ build/
 .pytest_cache/
 .DS_Store
 uv.lock
+
+# 本機設定
+opencode.jsonc

@@ -310,7 +310,7 @@ class Player:
             raise _PlayerAbort("腳本要求背景相容模式，請用相同模式執行主腳本")
         if (script.settings.sequence_input is not None and script.settings.sequence_input.enabled
                 and not getattr(self._on_action_boundary, "supports_sequence_input", False)):
-            raise _PlayerAbort("此執行環境未初始化圖片順序輸入，請由 GUI 主腳本執行（子腳本沿用主腳本設定）")
+            raise _PlayerAbort("此執行環境未初始化自動測謊，請由 GUI 主腳本執行（子腳本沿用主腳本設定）")
         if (script.settings.chat_reply is not None and script.settings.chat_reply.active
                 and self._on_action_boundary is None):
             raise _PlayerAbort("此執行環境未初始化 AI 自動回覆；請由 GUI 執行已啟用此功能的主腳本"

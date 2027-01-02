@@ -46,9 +46,9 @@ class SequencePause:
             before = self.validate(win)
             self.check_stop()
             if not self.runtime.pause_for_sequence(script, win):
-                raise SequencePauseError('圖片順序輸入未完成，已停止，不恢復原動作')
+                raise SequencePauseError('自動測謊未完成，已停止，不恢復原動作')
             self.check_stop()
-            logger.info('圖片順序輸入：提示已消失，正在確認能否接續原動作剩餘部分')
+            logger.info('自動測謊：提示已消失，正在確認能否接續原動作剩餘部分')
             after = self.validate(win)
             self.check_stop()
             if after != before or self.runtime.sequence_pending():

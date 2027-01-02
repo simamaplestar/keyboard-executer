@@ -92,7 +92,7 @@ def test_cli_rejects_sequence_input_without_silent_fallback(tmp_path, capsys):
                 check_permissions=lambda: True, get_platform=lambda **kw: platform,
                 guard_starter=lambda p: None)
     assert code == 1
-    assert "圖片順序輸入" in capsys.readouterr().err
+    assert "自動測謊" in capsys.readouterr().err
     assert not backend.calls
 
 

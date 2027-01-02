@@ -73,7 +73,7 @@ def test_rule_script_rejects_sequence_input_service_missing(caplog):
     rule = text_rule(trigger={"type": "run_script", "script_name": script.name})
     with caplog.at_level(logging.WARNING):
         engine.evaluate_once([rule])
-    assert "圖片順序輸入" in caplog.text
+    assert "自動測謊" in caplog.text
     assert not platform.input_backend.calls
 
 

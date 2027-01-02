@@ -49,13 +49,13 @@ def capture_region(platform, win, region):
         return None
     x, y, w, h = region
     if x < 0 or y < 0 or w <= 0 or h <= 0 or x+w > fresh.width or y+h > fresh.height:
-        raise ValueError("圖片順序輸入區域超出視窗，請重新框選")
+        raise ValueError("自動測謊區域超出視窗，請重新框選")
     image = capture_window_region(cap, fresh, region)
     after = wm.refresh(win)
     if after is None or wm.is_minimized(after) or geometry(after) != geometry(fresh):
         return None
     if not isinstance(image, np.ndarray) or image.size == 0:
-        raise ValueError("圖片順序輸入擷取失敗")
+        raise ValueError("自動測謊擷取失敗")
     return image.copy()
 
 
@@ -101,13 +101,13 @@ class SequenceWatcher:
         self._input_released_round = None
 
     def _notify(self, text):
-        message = f"圖片順序輸入：{text}"
+        message = f"自動測謊：{text}"
         logger.info(message)
         if self._progress:
             try:
                 self._progress({"kind": "notify", "message": message})
             except Exception:
-                logger.exception("圖片順序輸入日誌回呼失敗")
+                logger.exception("自動測謊日誌回呼失敗")
 
     def _view_valid(self, fresh) -> bool:
         return sequence_view_valid(self._platform, fresh)
@@ -150,7 +150,7 @@ class SequenceWatcher:
                 self.tick()
                 self._closed.wait(.05)
         threading.Thread(target=supervise, name="sequence-watch", daemon=True).start()
-        logger.info('圖片順序輸入：監看已啟動，每秒 OCR 檢查，等待提示出現；提示區域=%s（舊版設定）；18秒準備／20秒確認／30秒驗證上限',
+        logger.info('自動測謊：監看已啟動，每秒 OCR 檢查，等待提示出現；提示區域=%s（舊版設定）；18秒準備／20秒確認／30秒驗證上限',
                     self._config.prompt_region)
 
     def close(self):

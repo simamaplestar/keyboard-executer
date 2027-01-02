@@ -1,5 +1,5 @@
 """One-region panel setup with explicit, lossless legacy-mode conversion."""
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget)
 from keyboard_executor.app.action_fields import parse_int_list
 from keyboard_executor.app.window_sizing import fit_window_to_available_screen
@@ -13,7 +13,7 @@ class SequenceInputDialog(QDialog):
     def __init__(self, config=None, parent=None, *, get_target_window=None, get_target_app=None,
                  get_platform=None, capture_factory=None, model_label=""):
         super().__init__(parent)
-        self.setWindowTitle("圖片順序輸入")
+        self.setWindowTitle("自動測謊")
         self._get_title = get_target_window or (lambda: "")
         self._get_app = get_target_app or (lambda: "")
         if get_platform is None:
@@ -27,7 +27,7 @@ class SequenceInputDialog(QDialog):
         self._mode = config.mode
         data = sequence_config_to_dict(config)
         body = QVBoxLayout(self)
-        self.enabled_check = QCheckBox("執行此腳本時啟用圖片順序輸入")
+        self.enabled_check = QCheckBox("執行此腳本時啟用自動測謊")
         self.enabled_check.setChecked(config.enabled)
         body.addWidget(self.enabled_check)
         self.policy_label = QLabel()
@@ -36,9 +36,23 @@ class SequenceInputDialog(QDialog):
         self.hint_label = QLabel()
         self.hint_label.setWordWrap(True)
         body.addWidget(self.hint_label)
-        self.model_label = QLabel(model_label or "沿用設定頁的 AI 供應商／圖片模型")
+        self.model_label = QLabel(model_label or "沿用設定頁的 AI 供應商／圖片模型（未設定時使用本機 OCR）")
         body.addWidget(self.model_label)
+        mode_form = QFormLayout()
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItem("完整面板（楓星題型 T，本機優先／AI 備援）", "panel")
+        self.mode_combo.addItem("RONA 選圖題（楓星模板）", "rona")
+        self.mode_combo.addItem("舊版手動設定", "manual")
+        index = self.mode_combo.findData(self._mode)
+        self.mode_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.mode_combo.currentIndexChanged.connect(self._mode_changed)
+        mode_form.addRow("題型模式", self.mode_combo)
+        body.addLayout(mode_form)
 
+        self.rona_widget = QWidget()
+        rona_form = QFormLayout(self.rona_widget)
+        rona_form.addRow(QLabel("比對楓星 RONA 題庫（4 題）的題目與正確答案模板，找到後自動點擊答案。"))
+        body.addWidget(self.rona_widget)
         self.panel_widget = QWidget()
         panel_form = QFormLayout(self.panel_widget)
         panel_row = QHBoxLayout()
@@ -83,18 +97,40 @@ class SequenceInputDialog(QDialog):
         body.addWidget(buttons)
         fit_window_to_available_screen(self, 660, 480)
 
+    def _mode_changed(self):
+        value = self.mode_combo.currentData()
+        if value in {"panel", "rona", "manual"}:
+            self._mode = value
+            self._show_mode()
+
     def _show_mode(self):
         panel = self._mode == "panel"
+        rona = self._mode == "rona"
         self.panel_widget.setVisible(panel)
-        self.manual_widget.setVisible(not panel)
-        self.coordinate_edits = {"panel_region": self.panel_edit} if panel else self._manual_edits
-        prefix = "OCR 偵測 → AI 辨識。" if panel else "舊版手動設定。"
+        self.rona_widget.setVisible(rona)
+        self.manual_widget.setVisible(not panel and not rona)
+        if panel:
+            self.coordinate_edits = {"panel_region": self.panel_edit}
+        elif rona:
+            self.coordinate_edits = {}
+        else:
+            self.coordinate_edits = self._manual_edits
+        if rona:
+            prefix = "RONA 模板選圖（楓星）。"
+            self.policy_label.setText(prefix + "每 0.5 秒比對題目與正確答案，找到後於安全動作邊界點擊一次；不需 AI 或網路。")
+            self.hint_label.setText(
+                "支援楓星 RONA 題庫 4 題：如果你是AI請什麼都不要做、你是機器嗎、你是機器人嗎、你是AI請退出遊戲你是誰。\n"
+                "目標視窗需保持原生縮放與可擷取狀態；視窗移動或前景切回失敗會取消該次點擊並重新偵測。\n"
+                "只點擊找到的正確答案，不代表已確認遊戲接受答案；經典版 LIE DETECTOR 尚未支援。")
+            return
+        prefix = "OCR 偵測 → 本機優先／AI 備援。" if panel else "舊版手動設定。"
         self.policy_label.setText(prefix + "每秒截圖；18 秒前準備輸入；20 秒前確認；驗證消失總上限 30 秒；確認只點一次；逾時停止。")
         if panel:
             self.hint_label.setText(
                 "只需框選整個面板，包含提示、輪播字元與編號、輸入框及確認按鈕。\n"
-                "平常只用本機 OCR；偵測到提示才送 AI，並同時傳 Discord 文字通知（沿用設定頁 Webhook）。\n"
-                "依 1→2→3 輸入 ASCII 英數字。請保持目標視窗前景且無遮擋。\n"
+                "本機 OCR 先辨識大字與角落編號；只有本機讀不出來時才送設定頁的 AI 圖片模型（未設定 AI 時僅用本機）。\n"
+                "偵測到提示會同時傳 Discord 文字通知（沿用設定頁 Webhook）。"
+                "送出後若題目仍在且有 AI 備援答案，會自動清空並重試一次。依 1→2→3 輸入 ASCII 英數字。\n"
                 "OCR 漏讀可能不觸發；AI 辨識可能產生用量，無法保證每次在時限內成功。")
         else:
             self.hint_label.setText(
@@ -106,6 +142,9 @@ class SequenceInputDialog(QDialog):
             config = sequence_config_from_dict(dict(enabled=self.enabled_check.isChecked(), mode="panel", panel_region=region))
             self.panel_edit.setText(", ".join(map(str, config.panel_region)))
             self._mode = "panel"
+            index = self.mode_combo.findData("panel")
+            if index >= 0:
+                self.mode_combo.blockSignals(True); self.mode_combo.setCurrentIndex(index); self.mode_combo.blockSignals(False)
             self._show_mode()
         else:
             self.coordinate_edits[kind + "_region"].setText(", ".join(map(str, region)))
@@ -118,6 +157,8 @@ class SequenceInputDialog(QDialog):
             text = self.panel_edit.text().strip()
             return sequence_config_from_dict(dict(enabled=self.enabled_check.isChecked(), mode="panel",
                 panel_region=parse_int_list("panel_region", text, 4) if text else None))
+        if self._mode == "rona":
+            return sequence_config_from_dict(dict(enabled=self.enabled_check.isChecked(), mode="rona"))
         data = dict(enabled=self.enabled_check.isChecked(), prompt_text=self.prompt_edit.text())
         for name, edit in self.coordinate_edits.items():
             text = edit.text().strip()

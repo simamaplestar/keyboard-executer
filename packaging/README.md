@@ -13,7 +13,7 @@ Python 3.13。若改用 Python 3.14，先確認 PyInstaller 及原生依賴都�
 
 ### 所有入口共用的 OCR 模型
 
-聊天、圖片順序輸入、文字動作及規則都使用固定的 `rapidocr==3.9.2`、
+聊天、自動測謊、文字動作及規則都使用固定的 `rapidocr==3.9.2`、
 `onnxruntime==1.30.0` 與 PP-OCRv6 **tiny** 偵測／辨識模型。舊 OCR 引擎、
 其 Python 依賴及權重不再收進新包。App 及 PyInstaller 都不負責下載模型。
 
@@ -39,7 +39,7 @@ SHA256 共用 `platforms/common/ocr_rapid.py` 定義。spec 再驗一次 SHA256�
 使用者既有的舊模型快取不會被本次遷移刪除。
 
 spec 收集 RapidOCR 的 YAML 設定、所需套件 metadata、ONNX 原生函式庫及 OpenCC
-字典／設定。OpenCC 只用於圖片順序提示的繁簡比較，原始 OCR 文字及一般正則不改寫。
+字典／設定。OpenCC 只用於自動測謊提示的繁簡比較，原始 OCR 文字及一般正則不改寫。
 不再收集建置環境全部 metadata；明確排除 `paddle`、`paddleocr`、`paddlex` 及未使用的
 OpenVINO／PyTorch／TensorRT／MNN 後端。
 
@@ -180,5 +180,5 @@ ZIP 與 SHA256。artifact 保存 14 天，使用 ad-hoc 簽章；不會建立公
 
 單元測試、兩張離線圖片、包內 OCR 或 GUI smoke 都不能證明真實遊戲成功率。
 另驗證 pydirectinput、DPI／多螢幕、焦點安全、完整圖片輪播、AI 延遲及 Discord 送達。
-詳見 `docs/sequence-input-manual-checklist.md` 與
+詳見 `docs/auto-polygraph-manual-checklist.md` 與
 [`全入口 OCR 遷移報告`](../docs/unified-ocr-migration-report.md)（含已知字形漏辨限制）。

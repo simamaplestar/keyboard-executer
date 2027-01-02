@@ -11,7 +11,7 @@ def test_enabled_requires_actual_runtime_capability():
     platform, backend = make_platform()
     result = Player(platform, on_action_boundary=lambda *_: None).play(script_from_dict(script_data()))
     assert not result.ok
-    assert "圖片順序輸入" in result.error
+    assert "自動測謊" in result.error
     assert not backend.calls
 
 

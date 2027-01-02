@@ -38,7 +38,7 @@ def sequence_config_from_dict(data: dict) -> SequenceInputConfig:
     from keyboard_executor.core.models import ScriptValidationError
 
     def fail(detail):
-        raise ScriptValidationError(f"圖片順序輸入：{detail}")
+        raise ScriptValidationError(f"自動測謊：{detail}")
 
     if not isinstance(data, dict):
         fail("設定必須是物件")
@@ -49,8 +49,8 @@ def sequence_config_from_dict(data: dict) -> SequenceInputConfig:
     if type(values["enabled"]) is not bool:
         fail("啟用必須是布林值")
     mode = values["mode"]
-    if not isinstance(mode, str) or mode not in {"manual", "panel"}:
-        fail("模式必須是 manual 或 panel")
+    if not isinstance(mode, str) or mode not in {"manual", "panel", "rona"}:
+        fail("模式必須是 manual、panel 或 rona")
     if mode == "panel":
         if any(values[name] is not None for name in ("prompt_region", "image_region", "input_point", "confirm_point")):
             fail("完整面板模式不可混用手動座標")
@@ -62,6 +62,11 @@ def sequence_config_from_dict(data: dict) -> SequenceInputConfig:
                 or region[2] == 0 or region[3] == 0):
             fail("panel_region 必須是有效的視窗相對區域")
         return SequenceInputConfig(enabled=values["enabled"], mode="panel", panel_region=tuple(region))
+    if mode == "rona":
+        if any(values[name] is not None for name in ("prompt_region", "image_region", "input_point",
+                                                      "confirm_point", "panel_region")):
+            fail("RONA 模式不可混合其他模式的座標")
+        return SequenceInputConfig(enabled=values["enabled"], mode="rona")
     if values["panel_region"] is not None:
         fail("手動模式不可混用完整面板區域")
     text = values["prompt_text"]
@@ -88,5 +93,7 @@ def sequence_config_to_dict(config: SequenceInputConfig) -> dict:
     if config.mode == "panel":
         return dict(enabled=config.enabled, mode="panel",
                     panel_region=list(config.panel_region) if config.panel_region is not None else None)
+    if config.mode == "rona":
+        return dict(enabled=config.enabled, mode="rona")
     return {k: list(v) if isinstance(v, tuple) else v for k, v in asdict(config).items()
             if k not in {"mode", "panel_region"}}

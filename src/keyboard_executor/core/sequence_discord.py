@@ -35,7 +35,7 @@ def make_sequence_notifier(webhook_url, stop_event, on_progress=None, *, sender=
             if stop_event.is_set():
                 return
             try:
-                sender(webhook_url, f'Keyboard Executor：偵測到圖片順序輸入提示，開始辨識（回合 {round_id}）。',
+                sender(webhook_url, f'Keyboard Executor：偵測到自動測謊提示，開始辨識（回合 {round_id}）。',
                        timeout=5.0)
             except Exception:
                 # Exception messages may contain the secret webhook URL.
@@ -62,7 +62,7 @@ def make_sequence_outcome_notifier(webhook_url, on_progress=None, *, sender=None
             return
         status = '成功' if ok else '失敗，腳本已停止，請手動處理'
         try:
-            sender(webhook_url, f'Keyboard Executor：圖片順序輸入{status}（回合 {round_id}）：{message}',
+            sender(webhook_url, f'Keyboard Executor：自動測謊{status}（回合 {round_id}）：{message}',
                    timeout=5.0)
         except Exception:
             # Exception messages may contain the secret webhook URL.

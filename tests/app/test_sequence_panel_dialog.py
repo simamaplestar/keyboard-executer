@@ -74,3 +74,15 @@ def test_panel_roundtrip_disabled_and_negative(qapp):
     with pytest.raises(ScriptValidationError): dialog.config()
     dialog.accept()
     assert dialog.result() == 0
+
+
+def test_rona_dialog_round_trip(qapp):
+    from keyboard_executor.app.sequence_input_dialog import SequenceInputDialog
+    from keyboard_executor.core.sequence_input_config import SequenceInputConfig
+    dialog = SequenceInputDialog(SequenceInputConfig(enabled=True, mode='rona'))
+    assert dialog.config() == SequenceInputConfig(enabled=True, mode='rona')
+    dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findData('rona'))
+    assert dialog.mode_combo.currentData() == 'rona'
+    assert 'RONA' in dialog.policy_label.text()
+    dialog.accept()
+    assert dialog.result() == dialog.DialogCode.Accepted

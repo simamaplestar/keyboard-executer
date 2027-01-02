@@ -1279,7 +1279,7 @@ class ScriptEditorDialog(QDialog):
         chat_row.addWidget(self.chat_reply_status, 1)
         layout.addLayout(chat_row)
         image_row = QHBoxLayout()
-        self.sequence_input_button = QPushButton("圖片順序輸入")
+        self.sequence_input_button = QPushButton("自動測謊")
         self.sequence_input_button.clicked.connect(self._on_sequence_input)
         self.sequence_input_status = QLabel()
         image_row.addWidget(self.sequence_input_button)
@@ -1495,8 +1495,10 @@ class ScriptEditorDialog(QDialog):
     def refresh(self) -> None:
         sequence = self._model.sequence_input
         if sequence and sequence.enabled:
-            mode = "OCR 偵測 → AI 辨識" if sequence.mode == "panel" else "舊版手動設定"
-            self.sequence_input_status.setText(f"已啟用：{mode}／總時限 30 秒")
+            mode = {"panel": "完整面板（本機優先／AI 備援）",
+                    "rona": "RONA 模板選圖（楓星）"}.get(sequence.mode, "舊版手動設定")
+            suffix = "／總時限 30 秒" if sequence.mode != "rona" else ""
+            self.sequence_input_status.setText(f"已啟用：{mode}{suffix}")
         else:
             self.sequence_input_status.setText("未啟用")
         config = self._model.chat_reply
@@ -2153,7 +2155,7 @@ class ScriptEditorDialog(QDialog):
             self._push_undo()
             self._model.set_sequence_input(config)
             self.refresh()
-            self.status_label.setText("已更新圖片順序輸入；按「儲存」寫入腳本")
+            self.status_label.setText("已更新自動測謊；按「儲存」寫入腳本")
 
     def _on_chat_reply(self) -> None:
         from keyboard_executor.app.chat_reply_dialog import ChatReplyDialog

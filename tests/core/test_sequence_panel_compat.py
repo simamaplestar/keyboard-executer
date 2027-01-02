@@ -17,7 +17,7 @@ def test_cli_panel_requires_runtime(tmp_path, capsys):
     ScriptStorage(tmp_path).save(panel_script())
     assert main(['play', '順序輸入', '--dir', str(tmp_path)], check_permissions=lambda: True,
                 get_platform=lambda **kw: platform, guard_starter=lambda p: None) == 1
-    assert '圖片順序輸入' in capsys.readouterr().err
+    assert '自動測謊' in capsys.readouterr().err
     assert not backend.calls
 
 
@@ -29,7 +29,7 @@ def test_rule_panel_requires_runtime(caplog):
     engine = RuleEngine(platform, DictStorage({script.name: script}))
     with caplog.at_level(logging.WARNING):
         engine.evaluate_once([text_rule(trigger={'type': 'run_script', 'script_name': script.name})])
-    assert '圖片順序輸入' in caplog.text
+    assert '自動測謊' in caplog.text
     assert not platform.input_backend.calls
 
 

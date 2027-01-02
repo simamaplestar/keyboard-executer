@@ -45,7 +45,7 @@ class SequenceRound:
 
     def check_time(self, now: float):
         if now >= self.deadline:
-            self.fail("圖片順序輸入超過總時限 30 秒")
+            self.fail("自動測謊超過總時限 30 秒")
         elif now >= self.prepare_deadline and self.phase in {"COLLECTING", "READY"}:
             self.fail("未能在 18 秒內完成辨識與安全定位，已停止")
         elif now >= self.confirm_deadline and self.phase == "SUBMITTING":
@@ -107,6 +107,15 @@ class SequenceRound:
         if self.phase == "SUBMITTING":
             self.phase = "VERIFYING"
             self._clicked_at = now
+
+    def reset_verification(self, now: float, answer: str):
+        self.check_time(now)
+        if self.phase == "VERIFYING":
+            self.phase = "SUBMITTING"
+            self.answer = answer
+            self._clicked_at = None
+            self._absence_at = None
+            self._last_observation = float("-inf")
 
     def observe_absence(self, captured_at: float, now: float, *, valid: bool, absent: bool):
         self.check_time(now)

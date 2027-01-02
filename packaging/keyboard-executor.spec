@@ -52,6 +52,7 @@ else:  # win32
 
 # 僅收實際使用的 runtime 資料，不掃入建置環境全部套件 metadata。
 datas = collect_data_files('opencc')
+datas += [(str(ROOT / "src" / "keyboard_executor" / "resources"), "keyboard_executor/resources")]
 if sys.platform == "darwin":
     datas += copy_metadata("keyring")
 binaries = []

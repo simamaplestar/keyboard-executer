@@ -69,7 +69,7 @@ class MinimapMover:
 
     read() -> (x, y) | None：視窗相對座標（可含小數）。
     press(key)/release(key)：按下/放開；呼叫端負責實際輸入與停止檢查。
-    interrupted() -> bool：按住途中需要先放鍵讓出（例如圖片順序輸入提示）。
+    interrupted() -> bool：按住途中需要先放鍵讓出（例如自動測謊提示）。
     idle()：未按任何鍵時的安全點（呼叫端可在此暫停/恢復）。
     回傳 True＝到達容許誤差內；False＝逾時、黃點消失或卡住。
     """

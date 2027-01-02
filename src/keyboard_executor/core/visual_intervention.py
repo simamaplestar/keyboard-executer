@@ -56,9 +56,9 @@ class VisualIntervention:
         rid = self.watcher.snapshot().round_id
         acknowledge = getattr(self.watcher, 'acknowledge_pause', None)
         if acknowledge and not acknowledge(rid):
-            self.watcher.fail('圖片順序輸入交接失效或逾時，已停止')
+            self.watcher.fail('自動測謊交接失效或逾時，已停止')
             return False
-        logger.info('圖片順序輸入：腳本已暫停、按鍵已放開，開始 AI 辨識')
+        logger.info('自動測謊：腳本已暫停、按鍵已放開，開始 AI 辨識')
         if not self.submitter.run(win):
             return False
         if self.chat and not getattr(self.chat, 'can_resume_after_intervention', True):

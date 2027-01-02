@@ -64,3 +64,35 @@ def test_service_wires_detection_to_configured_discord(monkeypatch):
         assert len(calls) == 1
         assert calls[0][0][0] == url
     finally: runtime.close()
+
+
+def test_panel_mode_runs_local_only_without_ai_settings():
+    build, platform, backend, engine, script = setup()
+    runtime = build(Settings(ai_provider='', ai_model='', ai_api_key=''), None,
+                    script, platform, threading.Event(), None)
+    try:
+        assert runtime.watcher._recognizer is None
+        assert not backend.calls
+    finally:
+        runtime.close()
+
+
+def test_rona_service_builds_and_clicks_local_template():
+    from keyboard_executor.core.rona_solver import load_templates
+    import numpy as np
+    build, platform, backend, engine, script = setup()
+    data = script_from_dict({'name': 'r', 'target_window': {'title_pattern': '記事本'},
+        'settings': {'sequence_input': {'enabled': True, 'mode': 'rona'}},
+        'actions': [{'type': 'key_press', 'key': 'a'}]})
+    image = np.full((400, 500, 3), 45, np.uint8)
+    templates = {q.key: (q_img, a_img) for q, q_img, a_img in load_templates()}
+    q, a = templates['rurobot']
+    image[60:60+q.shape[0], 40:40+q.shape[1]] = q
+    image[260:260+a.shape[0], 300:300+a.shape[1]] = a
+    platform = replace(platform, screen_capture=FakeScreenCapture(image=image))
+    runtime = build(Settings(ai_provider='', ai_model='', ai_api_key=''), None,
+                    data, platform, threading.Event(), None)
+    try:
+        assert runtime.watcher.__class__.__name__ == 'RonaWatcher'
+    finally:
+        runtime.close()

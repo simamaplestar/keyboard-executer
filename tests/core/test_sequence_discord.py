@@ -12,7 +12,7 @@ def test_once_per_round_text_only():
     send = notifier(sender=lambda *args, **kw: calls.append((args, kw)))
     send(1); send(1); send(2); send(1)
     assert len(calls) == 2
-    assert '圖片順序輸入' in calls[0][0][1]
+    assert '自動測謊' in calls[0][0][1]
     assert calls[0][1] == {'timeout': 5.0}
 
 
